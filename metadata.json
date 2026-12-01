@@ -1,0 +1,6 @@
+{
+  "name": "HadirKu Pro",
+  "description": "Sistem Informasi Absensi Karyawan Enterprise dengan verifikasi lokasi GPS & waktu presensi presisi, pelacakan real-time, notifikasi otomatis, sinkronisasi kalender cuti, modul PDF, helpdesk kepegawaian, dan laporan payroll.",
+  "requestFramePermissions": ["geolocation", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

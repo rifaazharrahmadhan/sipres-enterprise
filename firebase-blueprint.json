@@ -1,0 +1,283 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile with role-based access control and contact details",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "nik": { "type": "string", "maxLength": 30 },
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "manager", "employee"] },
+        "department": { "type": "string", "maxLength": 80 },
+        "position": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "avatar": { "type": "string", "maxLength": 500000 },
+        "officeId": { "type": "string", "maxLength": 128 },
+        "shiftId": { "type": "string", "maxLength": 128 },
+        "remainingLeave": { "type": "number" },
+        "joinDate": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "authUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "nik", "name", "email", "role", "department", "position"]
+    },
+    "Office": {
+      "title": "Office",
+      "description": "Physical branch office location with GPS coordinates and geofence radius",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 300 },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "radiusMeters": { "type": "number" },
+        "isActive": { "type": "boolean" }
+      },
+      "required": ["id", "name", "latitude", "longitude", "radiusMeters", "isActive"]
+    },
+    "Shift": {
+      "title": "Shift",
+      "description": "Work shift schedule configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "gracePeriodMinutes": { "type": "number" },
+        "description": { "type": "string", "maxLength": 200 }
+      },
+      "required": ["id", "name", "startTime", "endTime", "gracePeriodMinutes"]
+    },
+    "Attendance": {
+      "title": "Attendance",
+      "description": "Daily employee attendance record with GPS coordinates and selfie",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 100 },
+        "userNik": { "type": "string", "maxLength": 30 },
+        "userDepartment": { "type": "string", "maxLength": 80 },
+        "userAvatar": { "type": "string", "maxLength": 1000 },
+        "date": { "type": "string", "maxLength": 20 },
+        "clockIn": { "type": "string", "maxLength": 20 },
+        "clockInSelfie": { "type": "string", "maxLength": 500000 },
+        "clockInLat": { "type": "number" },
+        "clockInLng": { "type": "number" },
+        "clockInDistanceMtr": { "type": "number" },
+        "clockInIsInRadius": { "type": "boolean" },
+        "clockOut": { "type": "string", "maxLength": 20 },
+        "clockOutSelfie": { "type": "string", "maxLength": 500000 },
+        "clockOutLat": { "type": "number" },
+        "clockOutLng": { "type": "number" },
+        "workMode": { "type": "string", "enum": ["WFO", "WFH", "Dinas"] },
+        "status": { "type": "string", "enum": ["tepat_waktu", "terlambat", "pulang_cepat", "lembur", "izin", "cuti", "sakit", "alpa"] },
+        "lateMinutes": { "type": "number" },
+        "overtimeMinutes": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "isVerified": { "type": "boolean" },
+        "verifiedBy": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "authUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "userId", "date", "clockIn", "workMode", "status"]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Leave, sickness, or permit application with PDF proof attachment",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 100 },
+        "userDepartment": { "type": "string", "maxLength": 80 },
+        "userAvatar": { "type": "string", "maxLength": 1000 },
+        "type": { "type": "string", "enum": ["cuti_tahunan", "sakit", "izin_sakit", "izin_keperluan", "cuti_khusus", "izin_khusus", "cuti_melahirkan", "dinas_luar"] },
+        "startDate": { "type": "string", "maxLength": 30 },
+        "endDate": { "type": "string", "maxLength": 30 },
+        "totalDays": { "type": "number" },
+        "reason": { "type": "string", "maxLength": 500 },
+        "attachmentPdfUrl": { "type": "string", "maxLength": 500000 },
+        "attachmentFileName": { "type": "string", "maxLength": 200 },
+        "attachmentFileSize": { "type": "string", "maxLength": 50 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewerId": { "type": "string", "maxLength": 128 },
+        "reviewerName": { "type": "string", "maxLength": 100 },
+        "reviewerNotes": { "type": "string", "maxLength": 500 },
+        "reviewedAt": { "type": "string", "maxLength": 50 },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "authUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "userId", "type", "startDate", "endDate", "totalDays", "reason", "status"]
+    },
+    "HelpdeskTicket": {
+      "title": "HelpdeskTicket",
+      "description": "Employee consultation and support inquiry ticket",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ticketNumber": { "type": "string", "maxLength": 50 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 100 },
+        "userDepartment": { "type": "string", "maxLength": 80 },
+        "userAvatar": { "type": "string", "maxLength": 1000 },
+        "category": { "type": "string", "enum": ["absensi", "koreksi_waktu", "payroll", "cuti", "kendala_teknis", "lainnya", "Koreksi Absensi", "Kendala GPS / Kamera", "Gaji & Lembur", "Cuti & Izin", "Pertanyaan Umum"] },
+        "subject": { "type": "string", "maxLength": 200 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved", "closed"] },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "updatedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "ticketNumber", "userId", "category", "subject", "priority", "status"]
+    },
+    "HelpdeskMessage": {
+      "title": "HelpdeskMessage",
+      "description": "Conversation message inside a support ticket",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "ticketId": { "type": "string", "maxLength": 128 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 100 },
+        "senderRole": { "type": "string", "enum": ["admin", "manager", "employee"] },
+        "senderAvatar": { "type": "string", "maxLength": 1000 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "timestamp": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "ticketId", "senderId", "senderName", "senderRole", "message"]
+    },
+    "NotificationItem": {
+      "title": "NotificationItem",
+      "description": "Automated employee alert notification",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 150 },
+        "message": { "type": "string", "maxLength": 500 },
+        "type": { "type": "string", "enum": ["shift_reminder", "late_warning", "leave_update", "helpdesk_reply", "clock_out_reminder"] },
+        "timestamp": { "type": "string", "maxLength": 50 },
+        "isRead": { "type": "boolean" },
+        "linkView": { "type": "string", "maxLength": 50 },
+        "authUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "title", "message", "type", "isRead"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Admin credential verification profile",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "email": { "type": "string", "maxLength": 120 },
+        "pin": { "type": "string", "maxLength": 30 },
+        "role": { "type": "string", "enum": ["admin"] }
+      },
+      "required": ["id", "pin", "role"]
+    },
+    "RemoteWorkRequest": {
+      "title": "RemoteWorkRequest",
+      "description": "WFH or WFA permission request with proof photo and admin approval",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userName": { "type": "string", "maxLength": 100 },
+        "userNik": { "type": "string", "maxLength": 30 },
+        "userDepartment": { "type": "string", "maxLength": 80 },
+        "userAvatar": { "type": "string", "maxLength": 1000 },
+        "workMode": { "type": "string", "enum": ["WFH", "WFA"] },
+        "workLocation": { "type": "string", "maxLength": 200 },
+        "date": { "type": "string", "maxLength": 20 },
+        "requestedTime": { "type": "string", "maxLength": 20 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "proofPhoto": { "type": "string", "maxLength": 500000 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewedBy": { "type": "string", "maxLength": 100 },
+        "reviewerNotes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 50 },
+        "updatedAt": { "type": "string", "maxLength": 50 },
+        "reviewedAt": { "type": "string", "maxLength": 50 },
+        "authUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["id", "userId", "userName", "workMode", "date", "requestedTime", "reason", "status"]
+    },
+    "AppSetting": {
+      "title": "AppSetting",
+      "description": "Company profile and daily barcode cycle configuration",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "companyName": { "type": "string", "maxLength": 150 },
+        "appBrandName": { "type": "string", "maxLength": 150 },
+        "website": { "type": "string", "maxLength": 150 },
+        "email": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 300 },
+        "token": { "type": "string", "maxLength": 100 },
+        "resetTime": { "type": "string", "maxLength": 20 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
+      },
+      "required": ["id"]
+    }
+  },
+  "firestore": {
+    "/admin_users/{adminUserId}": {
+      "schema": "AdminUser",
+      "description": "Admin access accounts and security PIN verification"
+    },
+    "/employees/{employeeId}": {
+      "schema": "UserProfile",
+      "description": "Master employee records with NIK, name, position, and credentials"
+    },
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User profiles with employee details and roles"
+    },
+    "/offices/{officeId}": {
+      "schema": "Office",
+      "description": "Office branches and geofence locations"
+    },
+    "/shifts/{shiftId}": {
+      "schema": "Shift",
+      "description": "Office work shifts and grace periods"
+    },
+    "/attendances/{attendanceId}": {
+      "schema": "Attendance",
+      "description": "Daily employee attendance logs, GPS, and selfie photos"
+    },
+    "/attendance_records/{attendanceId}": {
+      "schema": "Attendance",
+      "description": "Real-time employee attendance records with GPS coordinates and geofence validation"
+    },
+    "/leave_requests/{requestId}": {
+      "schema": "LeaveRequest",
+      "description": "Leave and sickness permit requests with medical PDF attachments"
+    },
+    "/helpdesk_tickets/{ticketId}": {
+      "schema": "HelpdeskTicket",
+      "description": "Employee inquiry tickets and consultation threads"
+    },
+    "/helpdesk_tickets/{ticketId}/messages/{messageId}": {
+      "schema": "HelpdeskMessage",
+      "description": "Threaded messages for each ticket"
+    },
+    "/notifications/{notificationId}": {
+      "schema": "NotificationItem",
+      "description": "Push notification messages for staff"
+    },
+    "/remote_work_requests/{requestId}": {
+      "schema": "RemoteWorkRequest",
+      "description": "WFH/WFA remote work requests with photo evidence and admin verification"
+    },
+    "/app_settings/{settingId}": {
+      "schema": "AppSetting",
+      "description": "Global company profile and daily barcode cycle configuration"
+    }
+  }
+}

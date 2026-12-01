@@ -1,0 +1,335 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection probe rule
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Helper Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isRecordOwner(data) {
+      return isSignedIn() && (
+        (('userId' in data) && data.userId == request.auth.uid) ||
+        (('authUid' in data) && data.authUid == request.auth.uid)
+      );
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'projectrifaazharr@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isManager() {
+      return isAdmin() || (
+        isSignedIn() && (
+          exists(/databases/$(database)/documents/managers/$(request.auth.uid)) ||
+          (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+           get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'manager')
+        )
+      );
+    }
+
+    // Validation Blueprint Helpers
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['id', 'nik', 'name', 'email', 'role', 'department', 'position']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.nik is string && data.nik.size() <= 30 &&
+        data.name is string && data.name.size() <= 100 &&
+        data.email is string && data.email.size() <= 120 &&
+        data.role in ['admin', 'manager', 'employee'] &&
+        data.department is string && data.department.size() <= 80 &&
+        data.position is string && data.position.size() <= 80 &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
+        (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 500000));
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['id', 'userId', 'date', 'clockIn', 'workMode', 'status']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.date is string && data.date.size() <= 30 &&
+        data.clockIn is string && data.clockIn.size() <= 30 &&
+        data.workMode in ['WFO', 'WFH', 'Dinas'] &&
+        data.status in ['tepat_waktu', 'terlambat', 'pulang_cepat', 'lembur', 'izin', 'cuti', 'sakit', 'alpa'] &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 500)) &&
+        (!('lateMinutes' in data) || data.lateMinutes is number) &&
+        (!('overtimeMinutes' in data) || data.overtimeMinutes is number);
+    }
+
+    function isValidLeave(data) {
+      return data.keys().hasAll(['id', 'userId', 'type', 'startDate', 'endDate', 'totalDays', 'reason', 'status']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.type in ['cuti_tahunan', 'sakit', 'izin_sakit', 'izin_keperluan', 'cuti_khusus', 'izin_khusus', 'cuti_melahirkan', 'dinas_luar'] &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.totalDays is number && data.totalDays > 0 && data.totalDays <= 90 &&
+        data.reason is string && data.reason.size() <= 500;
+    }
+
+    function isValidRemoteWorkRequest(data) {
+      return data.keys().hasAll(['id', 'userId', 'userName', 'workMode', 'date', 'requestedTime', 'reason', 'status']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.userName is string && data.userName.size() <= 100 &&
+        data.workMode in ['WFH', 'WFA'] &&
+        data.date is string && data.date.size() <= 20 &&
+        data.requestedTime is string && data.requestedTime.size() <= 20 &&
+        data.reason is string && data.reason.size() <= 500 &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        (!('userNik' in data) || (data.userNik is string && data.userNik.size() <= 30)) &&
+        (!('userDepartment' in data) || (data.userDepartment is string && data.userDepartment.size() <= 80)) &&
+        (!('userAvatar' in data) || (data.userAvatar is string && data.userAvatar.size() <= 1000)) &&
+        (!('workLocation' in data) || (data.workLocation is string && data.workLocation.size() <= 200)) &&
+        (!('proofPhoto' in data) || (data.proofPhoto is string && data.proofPhoto.size() <= 500000)) &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 100)) &&
+        (!('reviewerNotes' in data) || (data.reviewerNotes is string && data.reviewerNotes.size() <= 500));
+    }
+
+    function isValidTicket(data) {
+      return data.keys().hasAll(['id', 'ticketNumber', 'userId', 'category', 'subject', 'priority', 'status']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.userId is string && data.userId.size() <= 128 &&
+        data.ticketNumber is string && data.ticketNumber.size() <= 50 &&
+        data.category in ['absensi', 'koreksi_waktu', 'payroll', 'cuti', 'kendala_teknis', 'lainnya', 'Koreksi Absensi', 'Kendala GPS / Kamera', 'Gaji & Lembur', 'Cuti & Izin', 'Pertanyaan Umum'] &&
+        data.priority in ['low', 'medium', 'high', 'urgent'] &&
+        data.status in ['open', 'in_progress', 'resolved', 'closed'] &&
+        data.subject is string && data.subject.size() <= 200;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['id', 'ticketId', 'senderId', 'senderName', 'senderRole', 'message']) &&
+        data.id is string && data.id.size() <= 128 &&
+        data.ticketId is string && data.ticketId.size() <= 128 &&
+        data.senderId is string && data.senderId.size() <= 128 &&
+        data.senderName is string && data.senderName.size() <= 100 &&
+        data.senderRole in ['admin', 'manager', 'employee'] &&
+        data.message is string && data.message.size() <= 2000;
+    }
+
+    function isValidAppSetting(data) {
+      return data.keys().hasAll(['id']) &&
+        data.id is string && data.id.size() <= 128 &&
+        (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 150)) &&
+        (!('appBrandName' in data) || (data.appBrandName is string && data.appBrandName.size() <= 150)) &&
+        (!('website' in data) || (data.website is string && data.website.size() <= 150)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 40)) &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+        (!('token' in data) || (data.token is string && data.token.size() <= 100)) &&
+        (!('resetTime' in data) || (data.resetTime is string && data.resetTime.size() <= 20)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 60));
+    }
+
+    // ====================================================================
+    // Collections
+    // ====================================================================
+
+    // Employees Collection (Master Data Pegawai & Dynamic Login by NIK)
+    match /employees/{employeeId} {
+      allow get: if isValidId(employeeId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create: if isValidId(employeeId) && isValidEmployee(incoming()) && (isAdmin() || isManager() || (isSignedIn() && incoming().role == 'employee'));
+      allow update: if isValidId(employeeId) && isValidEmployee(incoming()) && (isAdmin() || isManager() || isOwner(employeeId) || (isRecordOwner(existing()) && incoming().role == existing().role));
+      allow delete: if isValidId(employeeId) && (isAdmin() || isManager());
+    }
+
+    // Admin Users Collection (PIN & Credential Verification)
+    match /admin_users/{adminUserId} {
+      allow get: if isValidId(adminUserId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update, delete: if isValidId(adminUserId) && isAdmin();
+    }
+
+    // Users Collection
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isManager());
+      allow list: if isManager();
+      allow create: if isValidId(userId) && (isAdmin() || (isOwner(userId) && incoming().role == 'employee'));
+      allow update: if isValidId(userId) && (
+        isAdmin() ||
+        (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'avatar', 'name']))
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // Admins Collection
+    match /admins/{adminId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Managers Collection
+    match /managers/{managerId} {
+      allow read: if isManager();
+      allow write: if isAdmin();
+    }
+
+    // Offices Collection
+    match /offices/{officeId} {
+      allow get: if isValidId(officeId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update, delete: if isValidId(officeId) && isAdmin();
+    }
+
+    // Shifts Collection
+    match /shifts/{shiftId} {
+      allow get: if isValidId(shiftId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update, delete: if isValidId(shiftId) && isAdmin();
+    }
+
+    // Attendances Collection
+    match /attendances/{attendanceId} {
+      allow get: if isValidId(attendanceId) && (isRecordOwner(existing()) || isManager());
+      allow list: if isManager() || (isSignedIn() && (resource.data.userId == request.auth.uid || ('authUid' in resource.data && resource.data.authUid == request.auth.uid)));
+      allow create: if isValidId(attendanceId) &&
+        isValidAttendance(incoming()) &&
+        (isRecordOwner(incoming()) || isManager());
+      allow update: if isValidId(attendanceId) &&
+        isValidAttendance(incoming()) &&
+        (
+          isAdmin() ||
+          isManager() ||
+          (
+            isRecordOwner(existing()) &&
+            incoming().userId == existing().userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['clockOut', 'clockOutLat', 'clockOutLng', 'clockOutSelfie', 'overtimeMinutes', 'overtimeStart', 'overtimeEnd', 'isOvertimeActive', 'employeeConfirmedOut', 'status', 'notes', 'serverUpdated'])
+          )
+        );
+      allow delete: if isValidId(attendanceId) && isAdmin();
+    }
+
+    // Attendance Records Collection (Realtime Employee Presence Sync)
+    match /attendance_records/{attendanceId} {
+      allow get: if isValidId(attendanceId) && (isRecordOwner(existing()) || isManager());
+      allow list: if isManager() || (isSignedIn() && (resource.data.userId == request.auth.uid || ('authUid' in resource.data && resource.data.authUid == request.auth.uid)));
+      allow create: if isValidId(attendanceId) &&
+        isValidAttendance(incoming()) &&
+        (isRecordOwner(incoming()) || isManager());
+      allow update: if isValidId(attendanceId) &&
+        isValidAttendance(incoming()) &&
+        (
+          isAdmin() ||
+          isManager() ||
+          (
+            isRecordOwner(existing()) &&
+            incoming().userId == existing().userId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['clockOut', 'clockOutLat', 'clockOutLng', 'clockOutSelfie', 'overtimeMinutes', 'overtimeStart', 'overtimeEnd', 'isOvertimeActive', 'employeeConfirmedOut', 'status', 'notes', 'serverUpdated'])
+          )
+        );
+      allow delete: if isValidId(attendanceId) && isAdmin();
+    }
+
+    // Leave Requests Collection
+    match /leave_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isRecordOwner(existing()) || isManager());
+      allow list: if isManager() || (isSignedIn() && (resource.data.userId == request.auth.uid || ('authUid' in resource.data && resource.data.authUid == request.auth.uid)));
+      allow create: if isValidId(requestId) &&
+        (
+          isAdmin() ||
+          isManager() ||
+          (isValidLeave(incoming()) && isRecordOwner(incoming()) && incoming().status == 'pending')
+        );
+      allow update: if isValidId(requestId) &&
+        (
+          isAdmin() ||
+          isManager() ||
+          (isRecordOwner(existing()) && incoming().status == 'pending')
+        );
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Remote Work Requests Collection (WFH / WFA)
+    match /remote_work_requests/{requestId} {
+      allow get: if isValidId(requestId) && (isRecordOwner(existing()) || isManager());
+      allow list: if isManager() || (isSignedIn() && (resource.data.userId == request.auth.uid || ('authUid' in resource.data && resource.data.authUid == request.auth.uid)));
+      allow create: if isValidId(requestId) &&
+        isValidRemoteWorkRequest(incoming()) &&
+        (isAdmin() || isManager() || (isRecordOwner(incoming()) && incoming().status == 'pending'));
+      allow update: if isValidId(requestId) &&
+        isValidRemoteWorkRequest(incoming()) &&
+        (
+          isAdmin() ||
+          isManager() ||
+          (isRecordOwner(existing()) && existing().status == 'pending' && incoming().status == 'pending' && incoming().userId == existing().userId)
+        );
+      allow delete: if isValidId(requestId) && isAdmin();
+    }
+
+    // Helpdesk Tickets Collection
+    match /helpdesk_tickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (isRecordOwner(existing()) || isManager());
+      allow list: if isManager() || (isSignedIn() && (resource.data.userId == request.auth.uid || ('authUid' in resource.data && resource.data.authUid == request.auth.uid)));
+      allow create: if isValidId(ticketId) &&
+        isValidTicket(incoming()) &&
+        (isAdmin() || isManager() || isRecordOwner(incoming()));
+      allow update: if isValidId(ticketId) &&
+        isValidTicket(incoming()) &&
+        (
+          isAdmin() ||
+          isManager() ||
+          (isRecordOwner(existing()) && incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt', 'serverUpdated']))
+        );
+      allow delete: if isValidId(ticketId) && isAdmin();
+
+      // Helpdesk Messages Subcollection
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn();
+        allow create: if isValidId(messageId) &&
+          isValidMessage(incoming()) &&
+          (isAdmin() || isManager() || incoming().senderId == request.auth.uid || ('authUid' in incoming() && incoming().authUid == request.auth.uid));
+        allow update, delete: if isValidId(messageId) && isAdmin();
+      }
+    }
+
+    // Notifications Collection
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && (isRecordOwner(existing()) || isManager());
+      allow list: if isManager() || (isSignedIn() && (resource.data.userId == request.auth.uid || ('authUid' in resource.data && resource.data.authUid == request.auth.uid)));
+      allow create: if isValidId(notifId) && isSignedIn();
+      allow update: if isValidId(notifId) &&
+        (
+          isAdmin() ||
+          isManager() ||
+          (isRecordOwner(existing()) && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']))
+        );
+      allow delete: if isValidId(notifId) && (isRecordOwner(existing()) || isAdmin());
+    }
+
+    // App Settings Collection (Company Profile & Daily Barcode Cycle)
+    match /app_settings/{settingId} {
+      allow get: if isValidId(settingId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(settingId) && isValidAppSetting(incoming()) && isAdmin();
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+  }
+}
