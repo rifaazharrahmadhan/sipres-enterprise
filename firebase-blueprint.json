@@ -2,12 +2,13 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "User profile with role-based access control and contact details",
+      "description": "Employee & user profile stored in Firestore employees collection",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "nik": { "type": "string", "maxLength": 30 },
         "name": { "type": "string", "maxLength": 100 },
+        "pin": { "type": "string", "minLength": 4, "maxLength": 100 },
         "email": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["admin", "manager", "employee"] },
         "department": { "type": "string", "maxLength": 80 },
@@ -16,10 +17,14 @@
         "avatar": { "type": "string", "maxLength": 500000 },
         "officeId": { "type": "string", "maxLength": 128 },
         "shiftId": { "type": "string", "maxLength": 128 },
+        "annualLeaveQuota": { "type": "number" },
         "remainingLeave": { "type": "number" },
+        "basicSalary": { "type": "number" },
         "joinDate": { "type": "string", "maxLength": 30 },
-        "status": { "type": "string", "enum": ["active", "inactive"] },
-        "authUid": { "type": "string", "maxLength": 128 }
+        "status": { "type": "string", "enum": ["active", "inactive", "on_leave"] },
+        "authUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
       },
       "required": ["id", "nik", "name", "email", "role", "department", "position"]
     },
@@ -175,10 +180,14 @@
         "id": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 100 },
         "email": { "type": "string", "maxLength": 120 },
-        "pin": { "type": "string", "maxLength": 30 },
-        "role": { "type": "string", "enum": ["admin"] }
+        "password": { "type": "string", "maxLength": 100 },
+        "pin": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["admin", "manager", "hrd"] },
+        "department": { "type": "string", "maxLength": 80 },
+        "position": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "maxLength": 60 }
       },
-      "required": ["id", "pin", "role"]
+      "required": ["id", "role"]
     },
     "RemoteWorkRequest": {
       "title": "RemoteWorkRequest",

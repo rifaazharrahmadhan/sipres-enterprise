@@ -60,15 +60,27 @@ service cloud.firestore {
     // Validation Blueprint Helpers
     function isValidEmployee(data) {
       return data.keys().hasAll(['id', 'nik', 'name', 'email', 'role', 'department', 'position']) &&
-        data.id is string && data.id.size() <= 128 &&
-        data.nik is string && data.nik.size() <= 30 &&
-        data.name is string && data.name.size() <= 100 &&
+        data.keys().hasOnly(['id', 'nik', 'name', 'pin', 'email', 'role', 'department', 'position', 'phone', 'avatar', 'officeId', 'shiftId', 'annualLeaveQuota', 'remainingLeave', 'status', 'basicSalary', 'joinDate', 'authUid', 'createdAt', 'updatedAt']) &&
+        data.id is string && data.id.size() > 0 && data.id.size() <= 128 &&
+        data.nik is string && data.nik.size() > 0 && data.nik.size() <= 30 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
         data.email is string && data.email.size() <= 120 &&
         data.role in ['admin', 'manager', 'employee'] &&
         data.department is string && data.department.size() <= 80 &&
         data.position is string && data.position.size() <= 80 &&
+        (!('pin' in data) || (data.pin is string && data.pin.size() >= 4 && data.pin.size() <= 100)) &&
         (!('phone' in data) || (data.phone is string && data.phone.size() <= 30)) &&
-        (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 500000));
+        (!('avatar' in data) || (data.avatar is string && data.avatar.size() <= 500000)) &&
+        (!('officeId' in data) || (data.officeId is string && data.officeId.size() <= 128)) &&
+        (!('shiftId' in data) || (data.shiftId is string && data.shiftId.size() <= 128)) &&
+        (!('annualLeaveQuota' in data) || (data.annualLeaveQuota is number && data.annualLeaveQuota >= 0 && data.annualLeaveQuota <= 365)) &&
+        (!('remainingLeave' in data) || (data.remainingLeave is number && data.remainingLeave >= 0 && data.remainingLeave <= 365)) &&
+        (!('status' in data) || (data.status in ['active', 'inactive', 'on_leave'])) &&
+        (!('basicSalary' in data) || (data.basicSalary is number && data.basicSalary >= 0)) &&
+        (!('joinDate' in data) || (data.joinDate is string && data.joinDate.size() <= 30)) &&
+        (!('authUid' in data) || (data.authUid is string && data.authUid.size() <= 128)) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 60)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 60));
     }
 
     function isValidAttendance(data) {
@@ -152,20 +164,34 @@ service cloud.firestore {
     // Collections
     // ====================================================================
 
-    // Employees Collection (Master Data Pegawai & Dynamic Login by NIK)
+    // Employees Collection (Master Data Pegawai & Dynamic Registration / Login by NIK + PIN)
     match /employees/{employeeId} {
-      allow get: if isValidId(employeeId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isValidId(employeeId) && isValidEmployee(incoming()) && (isAdmin() || isManager() || (isSignedIn() && incoming().role == 'employee'));
+      allow get: if isValidId(employeeId);
+      allow list: if resource.data.id is string || resource.data.nik is string;
+      allow create: if isValidId(employeeId) && isValidEmployee(incoming()) && (
+        isAdmin() ||
+        isManager() ||
+        (incoming().role == 'employee' && 'pin' in incoming() && incoming().pin is string && incoming().pin.size() >= 4 && incoming().id == employeeId)
+      );
       allow update: if isValidId(employeeId) && isValidEmployee(incoming()) && (isAdmin() || isManager() || isOwner(employeeId) || (isRecordOwner(existing()) && incoming().role == existing().role));
       allow delete: if isValidId(employeeId) && (isAdmin() || isManager());
     }
 
-    // Admin Users Collection (PIN & Credential Verification)
+    function isValidAdminPasswordUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['password', 'pin', 'updatedAt']) &&
+        (!('password' in incoming()) || (incoming().password is string && incoming().password.size() >= 4 && incoming().password.size() <= 100)) &&
+        (!('pin' in incoming()) || (incoming().pin is string && incoming().pin.size() >= 4 && incoming().pin.size() <= 100)) &&
+        (!('updatedAt' in incoming()) || (incoming().updatedAt is string && incoming().updatedAt.size() <= 60)) &&
+        (!('id' in existing()) || incoming().id == existing().id) &&
+        (!('role' in existing()) || incoming().role == existing().role);
+    }
+
+    // Admin Users Collection (ID & Password/PIN Credential Verification)
     match /admin_users/{adminUserId} {
-      allow get: if isValidId(adminUserId) && isSignedIn();
-      allow list: if isSignedIn();
-      allow create, update, delete: if isValidId(adminUserId) && isAdmin();
+      allow get: if isValidId(adminUserId);
+      allow list: if resource.data.id is string;
+      allow create, delete: if isValidId(adminUserId) && isAdmin();
+      allow update: if isValidId(adminUserId) && (isAdmin() || isValidAdminPasswordUpdate());
     }
 
     // Users Collection
