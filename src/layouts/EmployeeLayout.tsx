@@ -54,35 +54,35 @@ export const EmployeeLayout: React.FC = () => {
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans antialiased selection:bg-emerald-600 selection:text-white transition-colors duration-200">
       {/* Sederhana & Bersih: Header Mobile-First Tanpa Sidebar */}
       <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 shadow-xs">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+        <div className="max-w-4xl mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
           
           {/* Logo & Portal Identifier */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 via-teal-600 to-cyan-500 flex items-center justify-center text-white shadow-md shadow-emerald-500/20 shrink-0">
               <Building2 className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-base font-black tracking-tight text-slate-900 dark:text-white">
+                <span className="text-sm sm:text-base font-black tracking-tight text-slate-900 dark:text-white">
                   SIPRES
                 </span>
-                <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-emerald-600 text-white">
-                  Layanan Pegawai
+                <span className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider bg-emerald-600 text-white whitespace-nowrap">
+                  Pegawai
                 </span>
               </div>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium">
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 font-medium hidden sm:block truncate">
                 Akses Mandiri Karyawan
               </p>
             </div>
           </div>
 
           {/* Right Header: Peringatan Absensi, Identitas Singkat, Dark Mode, & Tombol Logout */}
-          <div className="flex items-center gap-2 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             {employeeWarningCount > 0 && (
               <button
                 type="button"
                 onClick={() => navigate('/employee/portal')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[11px] font-bold shadow-sm animate-pulse cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[11px] font-bold shadow-sm animate-pulse cursor-pointer"
                 title="Ada catatan absensi yang perlu dicek ulang bersama Admin/HRD"
               >
                 <AlertTriangle className="w-3.5 h-3.5" />
@@ -125,18 +125,19 @@ export const EmployeeLayout: React.FC = () => {
                 logoutEmployee();
                 navigate('/');
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200/80 dark:border-rose-900/60 hover:bg-rose-100 dark:hover:bg-rose-900/40 text-xs font-bold transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-400 border border-rose-200/80 dark:border-rose-900/60 hover:bg-rose-100 dark:hover:bg-rose-900/40 text-xs font-bold transition-colors cursor-pointer"
               title="Kembali ke Beranda / Keluar"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Kembali ke Beranda / Keluar</span>
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden sm:inline">Kembali ke Beranda / Keluar</span>
+              <span className="sm:hidden">Keluar</span>
             </button>
           </div>
         </div>
       </header>
 
       {/* Konten Portal Karyawan (Mobile-First, Centered, Tanpa Sidebar) */}
-      <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 overflow-y-auto">
+      <main className="flex-1 w-full max-w-4xl mx-auto px-3 sm:px-6 py-4 sm:py-6 overflow-y-auto overflow-x-hidden">
         <Outlet />
       </main>
 

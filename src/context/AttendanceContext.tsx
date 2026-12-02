@@ -22,8 +22,8 @@ import {
 import {
   INITIAL_OFFICES,
   INITIAL_SHIFTS,
-  INITIAL_USERS,
   INITIAL_ATTENDANCES,
+
   INITIAL_LEAVES,
   INITIAL_HELPDESK,
   INDONESIAN_HOLIDAYS_2026,
@@ -197,6 +197,37 @@ function mergeRemoteWorkRequestWithLock(
   return remoteReq;
 }
 
+function extractRawErrorMessage(err: unknown): string {
+  if (err && typeof err === 'object') {
+    const anyErr = err as { code?: string; message?: string };
+    const msg = anyErr.message || String(err);
+    if (anyErr.code && !msg.includes(anyErr.code)) {
+      return `${anyErr.code}: ${msg}`;
+    }
+    return msg;
+  }
+  return String(err || 'Terjadi kesalahan pada Firestore.');
+}
+
+const DEFAULT_FALLBACK_USER: User = {
+  id: 'guest-session',
+  nik: '',
+  name: 'Pengguna SIPRES',
+  email: '',
+  role: 'employee',
+  department: '',
+  position: '',
+  phone: '',
+  avatar: '',
+  officeId: 'ofc-jkt-01',
+  shiftId: 'shift-01',
+  annualLeaveQuota: 12,
+  remainingLeave: 12,
+  status: 'active',
+  basicSalary: 0,
+  joinDate: '',
+};
+
 function clearProtectedUsersFromDeletedRegistries(restoredUsers: User[]) {
   try {
     const rawDeletedIds = JSON.parse(localStorage.getItem('sipres_deleted_users') || '[]');
@@ -214,10 +245,6 @@ function clearProtectedUsersFromDeletedRegistries(restoredUsers: User[]) {
         .map((u) => normalizeNikValue(u.nik || ''))
         .filter(Boolean)
     );
-    INITIAL_USERS.forEach((u) => {
-      const norm = normalizeNikValue(u.nik || '');
-      if (norm) protectedNiks.add(norm);
-    });
     const rawDeletedNiks = JSON.parse(localStorage.getItem('sipres_deleted_user_niks') || '[]');
     if (Array.isArray(rawDeletedNiks)) {
       const cleanedNiks = rawDeletedNiks.filter(
@@ -458,19 +485,32 @@ interface AttendanceContextType {
   regenerateAllBarcodes: () => { success: boolean; token: string; message: string };
   updateBarcodeResetTime: (newTime: string) => { success: boolean; resetTime: string; message: string };
 
-  // Authentication State & Actions (Single PIN Gate for Admin & HRD)
+  // Authentication State & Actions (Firestore admin_users Auth for Admin & HRD)
   isAdminAuthenticated: boolean;
   isEmployeeAuthenticated: boolean;
   managementRole: 'admin' | 'hrd' | null;
   setManagementRole: (role: 'admin' | 'hrd' | null) => void;
   isHRD: boolean;
   isAdminRole: boolean;
-  loginAdmin: (pin: string) => Promise<{ success: boolean; role?: 'admin' | 'hrd'; message?: string }>;
+  loggedAdminMeta: {
+    docId: string;
+    id: string;
+    name: string;
+    email?: string;
+    role: 'admin' | 'manager' | 'hrd';
+    department?: string;
+    position?: string;
+  } | null;
+  loginAdmin: (
+    adminId: string,
+    password: string
+  ) => Promise<{ success: boolean; role?: 'admin' | 'hrd'; message?: string }>;
   updateDashboardPassword: (params: {
-    targetRole: 'admin' | 'hrd';
-    currentPin: string;
-    newPin: string;
-  }) => { success: boolean; message: string };
+    docId?: string;
+    adminId: string;
+    currentPassword: string;
+    newPassword: string;
+  }) => Promise<{ success: boolean; message: string }>;
   logoutAdmin: () => void;
   registerEmployee: (params: {
     nik: string;
@@ -501,40 +541,13 @@ export const DEFAULT_COMPANY_PROFILE: CompanyProfile = {
 
 const AttendanceContext = createContext<AttendanceContextType | undefined>(undefined);
 
-function ensureSingleEmployeeWorkspaceMigration() {
-  if (typeof window === 'undefined') return;
-  try {
-    if (localStorage.getItem('sipres_clear_single_emp_v1') === 'true') return;
-
-    localStorage.setItem('sipres_custom_users', JSON.stringify(INITIAL_USERS));
-    localStorage.setItem('sipres_custom_attendances', JSON.stringify([]));
-    localStorage.setItem('sipres_custom_leaves', JSON.stringify([]));
-    localStorage.setItem('sipres_remote_work_requests', JSON.stringify([]));
-    localStorage.setItem('sipres_custom_notifications', JSON.stringify([]));
-    localStorage.setItem('sipres_employee_changes', JSON.stringify([]));
-    localStorage.setItem('sipres_deleted_users', JSON.stringify([]));
-    localStorage.setItem('sipres_deleted_user_niks', JSON.stringify([]));
-
-    const allowedIds = new Set(INITIAL_USERS.map((u) => u.id));
-    const savedEmpId =
-      localStorage.getItem('sipres_employee_id') || sessionStorage.getItem('sipres_employee_id');
-    if (savedEmpId && !allowedIds.has(savedEmpId)) {
-      localStorage.removeItem('sipres_employee_auth');
-      localStorage.removeItem('sipres_employee_id');
-      localStorage.removeItem('sipres_employee_nik');
-      sessionStorage.removeItem('sipres_employee_auth');
-      sessionStorage.removeItem('sipres_employee_id');
-      sessionStorage.removeItem('sipres_employee_nik');
-    }
-
-    localStorage.setItem('sipres_clear_single_emp_v1', 'true');
-  } catch (e) {
-    console.warn('Single-employee workspace migration warning:', e);
-  }
-}
-
 export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  ensureSingleEmployeeWorkspaceMigration();
+  // Purge legacy local dummy user cache so employees always come from Firestore 'employees'
+  useEffect(() => {
+    try {
+      localStorage.removeItem('sipres_custom_users');
+    } catch {}
+  }, []);
 
   const [companyProfile, setCompanyProfile] = useState<CompanyProfile>(() => {
     try {
@@ -555,193 +568,56 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     } catch {}
   }, [companyProfile]);
 
-  // 1. Users state persisted in localStorage as simulated primary database (protects strictly 1 Admin & 1 HRD)
-  const [users, setUsers] = useState<User[]>(() => {
-    clearProtectedUsersFromDeletedRegistries(INITIAL_USERS);
-    const deletedSet = getDeletedUserIdsSet();
-    const deletedNikSet = getDeletedUserNiksSet();
-    try {
-      const v3Forced = localStorage.getItem('sipres_v3_names_forced') === 'true';
-      const saved = localStorage.getItem('sipres_custom_users');
-      if (saved !== null) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          // Keep non-deleted accounts + strictly 1 Admin (usr-admin-1) & 1 HRD (usr-hrd-1)
-          const filtered = parsed
-            .filter(
-              (u: User) =>
-                u &&
-                u.id &&
-                !u.id.startsWith('usr-emp-') &&
-                (isProtectedManagementUser(u) || !deletedSet.has(u.id))
-            )
-            .map((u: User) => {
-              const sanitizedAvatar =
-                u.avatar &&
-                !u.avatar.includes('images.unsplash.com') &&
-                !u.avatar.startsWith('/src/assets/images/')
-                  ? u.avatar
-                  : '';
-              if (u.id === 'usr-admin-1') {
-                return {
-                  ...u,
-                  id: 'usr-admin-1',
-                  role: 'admin' as UserRole,
-                  avatar: sanitizedAvatar,
-                  name: !v3Forced || u.name?.toLowerCase().includes('diana') ? 'Rifa Azhar Rahmadhan' : u.name,
-                  email: !v3Forced || u.email?.toLowerCase().includes('diana') ? 'rifa.azhar@hadirku.co.id' : u.email,
-                };
-              }
-              if (u.id === 'usr-hrd-1') {
-                return {
-                  ...u,
-                  id: 'usr-hrd-1',
-                  role: 'manager' as UserRole,
-                  avatar: sanitizedAvatar,
-                  name: !v3Forced || u.name?.toLowerCase().includes('rian') ? 'Marshela Sachio' : u.name,
-                  email: !v3Forced || u.email?.toLowerCase().includes('rian') ? 'marshela.sachio@hadirku.co.id' : u.email,
-                  position: u.position || 'Head of Human Resources & People Ops',
-                };
-              }
-              // Every other user is strictly a regular employee
-              return {
-                ...u,
-                role: 'employee' as UserRole,
-                avatar: sanitizedAvatar,
-              };
-            });
-
-          const byId = new Map<string, User>();
-          filtered.forEach((u: User) => byId.set(u.id, u));
-
-          // Ensure strictly 1 Admin, 1 HRD, and the 7 seed employee profiles exist unless explicitly deleted
-          INITIAL_USERS.forEach((seedUser) => {
-            if (isProtectedManagementUser(seedUser)) {
-              if (!byId.has(seedUser.id)) {
-                byId.set(seedUser.id, seedUser);
-              }
-            } else {
-              const normSeedNik = normalizeNikValue(seedUser.nik || '');
-              const dupExisting = findDuplicateNikUser(Array.from(byId.values()), seedUser.nik);
-              if (
-                !byId.has(seedUser.id) &&
-                !deletedSet.has(seedUser.id) &&
-                (!normSeedNik || !deletedNikSet.has(normSeedNik)) &&
-                !dupExisting
-              ) {
-                byId.set(seedUser.id, seedUser);
-              }
-            }
-          });
-
-          const allUsers = Array.from(byId.values());
-          const adminUser = allUsers.find((u) => u.id === 'usr-admin-1') || INITIAL_USERS[0];
-          const hrdUser = allUsers.find((u) => u.id === 'usr-hrd-1') || INITIAL_USERS[1];
-          const employees = allUsers.filter((u) => u.id !== 'usr-admin-1' && u.id !== 'usr-hrd-1');
-          const result = [adminUser, hrdUser, ...employees];
-
-          clearProtectedUsersFromDeletedRegistries(result);
-          try {
-            localStorage.setItem('sipres_custom_users', JSON.stringify(result));
-            localStorage.setItem('sipres_v3_names_forced', 'true');
-          } catch {}
-          return result;
-        }
-      }
-    } catch (e) {
-      console.warn('Failed to parse sipres_custom_users from localStorage:', e);
-    }
-    const initialAllowed = INITIAL_USERS.filter(
-      (u) => isProtectedManagementUser(u) || !deletedSet.has(u.id)
-    );
-    clearProtectedUsersFromDeletedRegistries(initialAllowed);
-    try {
-      localStorage.setItem('sipres_custom_users', JSON.stringify(initialAllowed));
-      localStorage.setItem('sipres_v3_names_forced', 'true');
-    } catch {}
-    return initialAllowed;
-  });
-
-  // Automatically sync users to localStorage whenever state changes
-  useEffect(() => {
-    try {
-      localStorage.setItem('sipres_custom_users', JSON.stringify(users));
-    } catch (e) {
-      console.warn('Failed to save sipres_custom_users to localStorage:', e);
-    }
-  }, [users]);
+  // 1. Employees state sourced directly from Firestore 'employees' collection (no dummy seeding)
+  const [users, setUsers] = useState<User[]>([]);
 
   const [currentUserState, setCurrentUserState] = useState<User>(() => {
     try {
       const tabMode = sessionStorage.getItem(TAB_MODE_KEY);
       if (tabMode === 'admin') {
-        const mgmtRole =
-          sessionStorage.getItem('sipres_management_role') ||
-          localStorage.getItem('sipres_management_role');
-        if (mgmtRole === 'hrd') {
-          const hrdUser =
-            users.find((u) => u?.role === 'manager' || u?.id === 'usr-hrd-1') ||
-            INITIAL_USERS[1] ||
-            INITIAL_USERS[0];
-          if (hrdUser) return hrdUser;
+        const rawMeta =
+          sessionStorage.getItem('sipres_admin_meta') ||
+          localStorage.getItem('sipres_admin_meta');
+        if (rawMeta) {
+          const parsedMeta = JSON.parse(rawMeta);
+          if (parsedMeta && parsedMeta.id) {
+            const role: UserRole =
+              parsedMeta.role === 'hrd' || parsedMeta.role === 'manager' ? 'manager' : 'admin';
+            return {
+              ...DEFAULT_FALLBACK_USER,
+              id: String(parsedMeta.id),
+              name: String(parsedMeta.name || parsedMeta.id),
+              email: String(parsedMeta.email || ''),
+              role,
+              department: String(parsedMeta.department || ''),
+              position: String(parsedMeta.position || ''),
+            };
+          }
         }
-        const adminUser =
-          users.find((u) => u?.role === 'admin' || u?.id === 'usr-admin-1') ||
-          users[0] ||
-          INITIAL_USERS[0];
-        return adminUser;
       }
 
-      const savedEmpId =
-        sessionStorage.getItem('sipres_employee_id') ||
-        localStorage.getItem('sipres_employee_id');
-      const savedEmpNik =
-        sessionStorage.getItem('sipres_employee_nik') ||
-        localStorage.getItem('sipres_employee_nik');
+      const rawEmp =
+        sessionStorage.getItem('sipres_employee_profile') ||
+        localStorage.getItem('sipres_employee_profile');
       const isEmpAuth =
         sessionStorage.getItem('sipres_employee_auth') === 'true' ||
         (tabMode !== 'admin' && localStorage.getItem('sipres_employee_auth') === 'true');
-
-      // If previous session belonged to one of the deleted mock employees, clear it out
-      if (savedEmpId?.startsWith('usr-emp-') || savedEmpNik === '3171012304950001' || savedEmpNik === 'EMP-2026-101') {
-        localStorage.removeItem('sipres_employee_auth');
-        localStorage.removeItem('sipres_employee_id');
-        localStorage.removeItem('sipres_employee_nik');
-        sessionStorage.removeItem('sipres_employee_auth');
-        sessionStorage.removeItem('sipres_employee_id');
-        sessionStorage.removeItem('sipres_employee_nik');
-        return INITIAL_USERS[0];
-      }
-
-      if (isEmpAuth && (savedEmpId || savedEmpNik)) {
-        const u = users.find(
-          (x) =>
-            (savedEmpId && x?.id === savedEmpId) ||
-            (savedEmpNik && (x?.nik || '').toLowerCase() === savedEmpNik.toLowerCase())
-        );
-        if (u) return u;
+      if (isEmpAuth && rawEmp) {
+        const parsedEmp = JSON.parse(rawEmp) as User;
+        if (parsedEmp && parsedEmp.id && !parsedEmp.id.startsWith('usr-emp-')) {
+          return parsedEmp;
+        }
       }
     } catch {}
 
-    try {
-      const mgmtRole =
-        sessionStorage.getItem('sipres_management_role') ||
-        localStorage.getItem('sipres_management_role');
-      if (mgmtRole === 'hrd') {
-        const hrdUser = users.find((u) => u?.role === 'manager' || u?.id === 'usr-hrd-1') || INITIAL_USERS[1] || INITIAL_USERS[0];
-        if (hrdUser) return hrdUser;
-      }
-    } catch {}
-
-    const adminUser = users.find((u) => u?.role === 'admin' || u?.id === 'usr-admin-1') || users[0] || INITIAL_USERS[0];
-    return adminUser;
+    return DEFAULT_FALLBACK_USER;
   });
 
-  const currentUser: User = currentUserState || users[0] || INITIAL_USERS[0];
+  const currentUser: User = currentUserState || DEFAULT_FALLBACK_USER;
 
   const setCurrentUser: React.Dispatch<React.SetStateAction<User>> = (value) => {
     setCurrentUserState((prev) => {
-      const base = prev || INITIAL_USERS[0];
+      const base = prev || DEFAULT_FALLBACK_USER;
       const next = typeof value === 'function' ? value(base) : value;
       return next || base;
     });
@@ -840,12 +716,6 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         try {
           const parsed = JSON.parse(newValue);
           if (Array.isArray(parsed)) setAttendances(parsed);
-        } catch {}
-      }
-      if (key === 'sipres_custom_users') {
-        try {
-          const parsed = JSON.parse(newValue);
-          if (Array.isArray(parsed)) setUsers(parsed);
         } catch {}
       }
       if (key === 'sipres_company_profile') {
@@ -1185,7 +1055,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  // Management Role: Single Gate for Admin & HRD (sessionStorage checked first for per-tab isolation)
+  // Management Role: Firestore admin_users Auth for Admin & HRD (sessionStorage checked first for per-tab isolation)
   const [managementRole, setManagementRole] = useState<'admin' | 'hrd' | null>(() => {
     try {
       const saved =
@@ -1194,6 +1064,27 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (saved === 'admin' || saved === 'hrd') return saved;
     } catch {}
     return 'admin';
+  });
+
+  const [loggedAdminMeta, setLoggedAdminMeta] = useState<{
+    docId: string;
+    id: string;
+    name: string;
+    email?: string;
+    role: 'admin' | 'manager' | 'hrd';
+    department?: string;
+    position?: string;
+  } | null>(() => {
+    try {
+      const raw =
+        sessionStorage.getItem('sipres_admin_meta') ||
+        localStorage.getItem('sipres_admin_meta');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && parsed.id) return parsed;
+      }
+    } catch {}
+    return null;
   });
 
   const isHRD = managementRole === 'hrd';
@@ -1226,7 +1117,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   });
 
-  // Restore authenticated employee from sessionStorage/localStorage if present
+  // Restore authenticated employee from Firestore employees state if present
   useEffect(() => {
     try {
       const savedEmpId =
@@ -1244,52 +1135,39 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         );
         if (u) {
           setCurrentUser(u);
+          try {
+            sessionStorage.setItem('sipres_employee_profile', JSON.stringify(u));
+            localStorage.setItem('sipres_employee_profile', JSON.stringify(u));
+          } catch {}
         }
       }
     } catch {}
   }, [users, isEmployeeAuthenticated]);
 
-  // Restore / sync authenticated Admin or HRD currentUser with users state silently
+  // Restore / sync authenticated Admin or HRD currentUser with Firestore admin_users meta
   useEffect(() => {
-    if (isAdminAuthenticated && !isEmployeeAuthenticated) {
-      if (managementRole === 'hrd') {
-        const hrdUser =
-          users.find(
-            (u) =>
-              u?.role === 'manager' ||
-              u?.id === 'usr-hrd-1' ||
-              u?.department?.toLowerCase().includes('human')
-          ) || users[1] || INITIAL_USERS[1];
-        if (
-          hrdUser &&
-          (currentUser?.id !== hrdUser.id ||
-            currentUser?.name !== hrdUser.name ||
-            currentUser?.email !== hrdUser.email ||
-            currentUser?.avatar !== hrdUser.avatar ||
-            currentUser?.position !== hrdUser.position ||
-            currentUser?.department !== hrdUser.department)
-        ) {
-          setCurrentUser(hrdUser);
-        }
-      } else {
-        const adminUser =
-          users.find((u) => u?.role === 'admin' || u?.id === 'usr-admin-1') ||
-          users[0] ||
-          INITIAL_USERS[0];
-        if (
-          adminUser &&
-          (currentUser?.id !== adminUser.id ||
-            currentUser?.name !== adminUser.name ||
-            currentUser?.email !== adminUser.email ||
-            currentUser?.avatar !== adminUser.avatar ||
-            currentUser?.position !== adminUser.position ||
-            currentUser?.department !== adminUser.department)
-        ) {
-          setCurrentUser(adminUser);
-        }
+    if (isAdminAuthenticated && !isEmployeeAuthenticated && loggedAdminMeta) {
+      const mappedRole: UserRole =
+        loggedAdminMeta.role === 'hrd' || loggedAdminMeta.role === 'manager'
+          ? 'manager'
+          : 'admin';
+      if (
+        currentUser?.id !== loggedAdminMeta.id ||
+        currentUser?.name !== loggedAdminMeta.name ||
+        currentUser?.role !== mappedRole
+      ) {
+        setCurrentUser({
+          ...DEFAULT_FALLBACK_USER,
+          id: loggedAdminMeta.id,
+          name: loggedAdminMeta.name || loggedAdminMeta.id,
+          email: loggedAdminMeta.email || '',
+          role: mappedRole,
+          department: loggedAdminMeta.department || '',
+          position: loggedAdminMeta.position || '',
+        });
       }
     }
-  }, [users, isAdminAuthenticated, isEmployeeAuthenticated, managementRole]);
+  }, [isAdminAuthenticated, isEmployeeAuthenticated, loggedAdminMeta]);
 
   // Dark Mode State with LocalStorage Persistence
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => {
@@ -1374,103 +1252,24 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  // Seed master data & run one-time single-employee Firestore cleanup when owner Google account connects
+  // Subscribe to live Firestore 'employees' collection directly (never auto-seeds dummy data)
   useEffect(() => {
-    if (!isFirebaseConfigured || !isAuthReady || !firebaseUser) return;
-    const isOwnerEmail =
-      firebaseUser.email?.toLowerCase() === 'projectrifaazharr@gmail.com';
-    const isPrivileged =
-      isOwnerEmail ||
-      currentUser?.role === 'admin' ||
-      currentUser?.role === 'manager' ||
-      isAdminAuthenticated;
-    if (!isPrivileged) return;
+    if (!isFirebaseConfigured) return;
 
-    let cancelled = false;
-    const initializeFirestoreWorkspace = async () => {
-      try {
-        if (isOwnerEmail && localStorage.getItem('sipres_firestore_single_emp_v1') !== 'true') {
-          await firebaseService.cleanupWorkspaceToSingleEmployee(INITIAL_USERS);
-          if (!cancelled) {
-            localStorage.setItem('sipres_firestore_single_emp_v1', 'true');
-          }
-        }
-
-        const deletedSet = getDeletedUserIdsSet();
-        await firebaseService.seedMasterDataIfEmpty({
-          offices: INITIAL_OFFICES,
-          shifts: INITIAL_SHIFTS,
-          users: INITIAL_USERS.filter((u) => isProtectedManagementUser(u) || !deletedSet.has(u.id)),
-          leaveRequests: INITIAL_LEAVES,
-          companyProfile,
-          barcodeCycle: {
-            token: barcodeCycleToken,
-            updatedAt: barcodeCycleUpdatedAt,
-            resetTime: barcodeResetTime,
-          },
-        });
-
-        await firebaseService.seedEmployeesIfEmpty(INITIAL_USERS, Array.from(deletedSet));
-        await firebaseService.seedAdminUsersIfEmpty();
-        await firebaseService.syncLocalUsersToFirestore(users);
-      } catch (err) {
-        console.warn('Firestore workspace initialization warning:', err);
+    const unsub = firebaseService.subscribeEmployees(
+      (liveEmployees) => {
+        const cleaned = (liveEmployees || []).filter(
+          (u) => u && u.id && !u.id.startsWith('usr-emp-')
+        );
+        setUsers(cleaned);
+      },
+      (err) => {
+        console.warn('subscribeEmployees error:', extractRawErrorMessage(err));
       }
-    };
-
-    initializeFirestoreWorkspace();
-    return () => {
-      cancelled = true;
-    };
-  }, [isAuthReady, firebaseUser, currentUser?.role, isAdminAuthenticated]);
-
-  // Subscribe to live Firestore employee changes when authenticated
-  useEffect(() => {
-    if (!isFirebaseConfigured || !isAuthReady || !firebaseUser) return;
-
-    const unsub = firebaseService.subscribeEmployees((liveEmployees) => {
-      if (liveEmployees && liveEmployees.length > 0) {
-        setUsers((prev) => {
-          const deletedSet = getDeletedUserIdsSet();
-          const deletedNikSet = getDeletedUserNiksSet();
-          const map = new Map<string, User>();
-          prev.forEach((p) => {
-            if (
-              p.id.startsWith('emp-') &&
-              !p.id.startsWith('emp-seed-') &&
-              !deletedSet.has(p.id) &&
-              !deletedNikSet.has(normalizeNikValue(p.nik || ''))
-            ) {
-              map.set(p.id, { ...p, role: 'employee' });
-            }
-          });
-          liveEmployees.forEach((u) => {
-            if ((isProtectedManagementUser(u) || !deletedSet.has(u.id)) && !u.id.startsWith('usr-emp-')) {
-              const cleanUser: User =
-                u.id === 'usr-admin-1'
-                  ? { ...u, id: 'usr-admin-1', role: 'admin' }
-                  : u.id === 'usr-hrd-1'
-                  ? { ...u, id: 'usr-hrd-1', role: 'manager' }
-                  : { ...u, role: 'employee' };
-              if (isProtectedManagementUser(cleanUser) || !deletedSet.has(cleanUser.id)) {
-                map.set(cleanUser.id, cleanUser);
-              }
-            }
-          });
-          const merged = Array.from(map.values());
-          if (!merged.some((u) => u.id === 'usr-admin-1') && INITIAL_USERS[0]) {
-            merged.unshift(INITIAL_USERS[0]);
-          }
-          if (!merged.some((u) => u.id === 'usr-hrd-1') && INITIAL_USERS[1]) {
-            merged.splice(Math.min(1, merged.length), 0, INITIAL_USERS[1]);
-          }
-          return merged;
-        });
-      }
-    });
+    );
 
     return () => unsub();
-  }, [isAuthReady, firebaseUser]);
+  }, []);
 
   // Firebase Cloud Firestore Realtime Listeners (onSnapshot)
   useEffect(() => {
@@ -2646,8 +2445,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       const nextRemaining = targetEmp
         ? Math.max(0, targetEmp.remainingLeave - targetReq.totalDays)
         : undefined;
-      setUsers((prev) => {
-        const next = prev.map((u) => {
+      setUsers((prev) =>
+        prev.map((u) => {
           if (u.id === targetReq.userId) {
             return {
               ...u,
@@ -2655,13 +2454,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
             };
           }
           return u;
-        });
-        try {
-          localStorage.setItem('sipres_custom_users', JSON.stringify(next));
-        } catch {}
-        broadcastRealtimeSync('sipres_custom_users');
-        return next;
-      });
+        })
+      );
       if (nextRemaining !== undefined) {
         firebaseService.updateEmployee(targetReq.userId, { remainingLeave: nextRemaining });
       }
@@ -3343,32 +3137,33 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     removeNikFromDeletedRegistry(cleanNik);
 
     const newId = `emp-${normNik}-${Date.now().toString(36)}`;
-    // Strictly enforce only 1 Admin and 1 HRD; all newly added users are regular employees
+    // Strictly enforce regular employee role with complete Firestore fields
     const newUser: User = {
       ...userData,
       role: 'employee',
       nik: cleanNik,
       id: newId,
+      pin: userData.pin?.trim() || '1234',
+      officeId: userData.officeId || offices[0]?.id || 'ofc-jkt-01',
+      shiftId: userData.shiftId || shifts[0]?.id || 'shift-01',
+      annualLeaveQuota: userData.annualLeaveQuota ?? 12,
+      remainingLeave: userData.remainingLeave ?? 12,
+      basicSalary: userData.basicSalary ?? 6500000,
+      status: userData.status || 'active',
+      joinDate: userData.joinDate || new Date().toISOString().slice(0, 10),
     };
 
-    setUsers((prev) => {
-      const next = [...prev, newUser];
-      try {
-        localStorage.setItem('sipres_custom_users', JSON.stringify(next));
-      } catch {}
-      broadcastRealtimeSync('sipres_custom_users');
-      return next;
-    });
-
-    if (isFirebaseConfigured) {
-      try {
-        await firebaseService.addEmployee(newUser);
-      } catch (err) {
-        console.warn('Failed to add employee to Firestore:', err);
-      }
+    try {
+      await firebaseService.addEmployee(newUser);
+    } catch (err) {
+      const rawMsg = extractRawErrorMessage(err);
+      showToast('Gagal Menyimpan ke Firestore', rawMsg, 'error');
+      throw new Error(rawMsg);
     }
 
-    showToast('Karyawan Baru Ditambahkan', `${userData.name} (${cleanNik}) tersimpan ke sistem.`, 'success');
+    setUsers((prev) => [...prev.filter((u) => u.id !== newUser.id), newUser]);
+
+    showToast('Karyawan Baru Ditambahkan', `${userData.name} (${cleanNik}) tersimpan ke Firestore.`, 'success');
     return newUser;
   };
 
@@ -3399,19 +3194,14 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     }
 
-    setUsers((prev) => {
-      const next = prev.map((u) => {
+    setUsers((prev) =>
+      prev.map((u) => {
         if (u.id === id) {
           return { ...u, ...sanitizedData };
         }
         return u;
-      });
-      try {
-        localStorage.setItem('sipres_custom_users', JSON.stringify(next));
-      } catch {}
-      broadcastRealtimeSync('sipres_custom_users');
-      return next;
-    });
+      })
+    );
 
     // Propagate profile display fields (name, department, avatar, nik) to operational records so Admin & HRD see updated info everywhere
     if (
@@ -3529,14 +3319,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return;
     }
     const removedNiks = targetUser?.nik ? [targetUser.nik] : [];
-    setUsers((prev) => {
-      const next = prev.filter((u) => u.id !== userId);
-      try {
-        localStorage.setItem('sipres_custom_users', JSON.stringify(next));
-      } catch {}
-      broadcastRealtimeSync('sipres_custom_users');
-      return next;
-    });
+    setUsers((prev) => prev.filter((u) => u.id !== userId));
     cascadeDeleteLocalRecords([userId], removedNiks);
 
     if (isFirebaseConfigured) {
@@ -3566,14 +3349,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const deletableIds = deletableUsers.map((u) => u.id);
     const removedNiks = deletableUsers.map((u) => u.nik).filter(Boolean);
 
-    setUsers((prev) => {
-      const next = prev.filter((u) => !deletableIdSet.has(u.id));
-      try {
-        localStorage.setItem('sipres_custom_users', JSON.stringify(next));
-      } catch {}
-      broadcastRealtimeSync('sipres_custom_users');
-      return next;
-    });
+    setUsers((prev) => prev.filter((u) => !deletableIdSet.has(u.id)));
     cascadeDeleteLocalRecords(deletableIds, removedNiks);
 
     if (isFirebaseConfigured) {
@@ -3603,14 +3379,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     const deletableNiks = deletableUsers.map((u) => u.nik).filter(Boolean);
     const deletableIdSet = new Set(deletableIds);
 
-    setUsers((prev) => {
-      const next = prev.filter((u) => !deletableIdSet.has(u.id));
-      try {
-        localStorage.setItem('sipres_custom_users', JSON.stringify(next));
-      } catch {}
-      broadcastRealtimeSync('sipres_custom_users');
-      return next;
-    });
+    setUsers((prev) => prev.filter((u) => !deletableIdSet.has(u.id)));
     cascadeDeleteLocalRecords(deletableIds, deletableNiks);
 
     if (isFirebaseConfigured) {
@@ -3622,7 +3391,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     }
   };
 
-  // Registrasi Karyawan Mandiri
+  // Registrasi Karyawan Mandiri -> Simpan langsung ke koleksi Firestore 'employees'
   const registerEmployee = async (params: {
     nik: string;
     name: string;
@@ -3656,81 +3425,69 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return { success: false, message: 'PIN minimal 4 karakter / angka.' };
     }
 
-    // Check duplicate NIK (normalized alphanumeric across all accounts)
-    const dupLocal = findDuplicateNikUser(users, cleanNik);
-    if (dupLocal) {
-      return {
-        success: false,
-        message: `NIK "${cleanNik}" sudah terdaftar! Tidak diperbolehkan mendaftar dengan NIK yang sama.`,
-      };
-    }
-
-    if (isFirebaseConfigured) {
+    try {
       const dupRemote = await firebaseService.checkNikExists(cleanNik);
       if (dupRemote) {
         return {
           success: false,
-          message: `NIK "${cleanNik}" sudah terdaftar di sistem! Tidak diperbolehkan menggunakan NIK yang sama.`,
+          message: `NIK "${cleanNik}" sudah terdaftar di Firestore! Tidak diperbolehkan menggunakan NIK yang sama.`,
         };
       }
+    } catch (err) {
+      const rawErr = extractRawErrorMessage(err);
+      showToast('Gagal Memeriksa NIK di Firestore', rawErr, 'error');
+      return { success: false, message: rawErr };
     }
 
     removeNikFromDeletedRegistry(cleanNik);
 
+    const nowIso = new Date().toISOString();
     const newUser: User = {
       id: `emp-${Date.now()}`,
       nik: cleanNik,
       name: cleanName,
+      pin: cleanPin,
+      department: params.department?.trim() || 'Teknologi Informasi & Operasional',
+      position: params.position?.trim() || 'Staff Karyawan',
       email:
         params.email?.trim() ||
         `${cleanNik.toLowerCase().replace(/[^a-z0-9]/g, '')}@perusahaan.co.id`,
-      role: 'employee',
-      department: params.department?.trim() || 'Teknologi Informasi & Operasional',
-      position: params.position?.trim() || 'Staff Karyawan',
-      phone: '081234567890',
-      avatar: params.avatar || '',
+      joinDate: nowIso.slice(0, 10),
+      status: 'active',
+      annualLeaveQuota: 12,
+      remainingLeave: 12,
+      basicSalary: 6500000,
       officeId: offices[0]?.id || 'ofc-jkt-01',
       shiftId:
         params.shiftId && shifts.some((s) => s.id === params.shiftId)
           ? params.shiftId
           : shifts[0]?.id || 'shift-01',
-      annualLeaveQuota: 12,
-      remainingLeave: 12,
-      status: 'active',
-      basicSalary: 6500000,
-      joinDate: new Date().toISOString().slice(0, 10),
-      pin: cleanPin,
+      role: 'employee',
+      phone: '081234567890',
+      avatar: params.avatar || '',
     };
 
-    setUsers((prev) => {
-      const nextUsers = [newUser, ...prev];
-      try {
-        localStorage.setItem('sipres_custom_users', JSON.stringify(nextUsers));
-      } catch {}
-      broadcastRealtimeSync('sipres_custom_users');
-      return nextUsers;
-    });
-
-    markEmployeeChange(newUser.id);
-
-    if (isFirebaseConfigured) {
-      try {
-        await firebaseService.addEmployee(newUser);
-      } catch (err) {
-        console.warn('Firebase addEmployee error:', err);
-      }
+    try {
+      await firebaseService.addEmployee(newUser);
+    } catch (err) {
+      const rawErr = extractRawErrorMessage(err);
+      showToast('Gagal Menyimpan ke Firestore', rawErr, 'error');
+      return { success: false, message: rawErr };
     }
+
+    setUsers((prevUsers) => [newUser, ...prevUsers.filter((u) => u.id !== newUser.id)]);
+    markEmployeeChange(newUser.id);
 
     showToast(
       'Registrasi Berhasil',
-      `Akun untuk ${newUser.name} (NIK: ${newUser.nik}) berhasil didaftarkan!`,
+      `Akun untuk ${newUser.name} (NIK: ${newUser.nik}) berhasil disimpan ke Firestore!`,
       'success'
     );
 
-    return { success: true, message: 'Registrasi berhasil.', user: newUser };
+    return { success: true, message: 'Registrasi berhasil disimpan ke Firestore.', user: newUser };
   };
 
-  // Dynamic Employee Login via Firestore & Local State dengan verifikasi NIK KTP/KK dan PIN
+  // Dynamic Employee Login strictly against Firestore collection 'employees' (NIK + PIN)
   const loginEmployee = async (
     nikOrId: string,
     pin?: string
@@ -3740,58 +3497,27 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       return { success: false, message: 'Silakan masukkan NIK KTP / KK Anda.' };
     }
 
+    const cleanPin = (pin || '').trim();
+    if (!cleanPin) {
+      return { success: false, message: 'Silakan masukkan PIN atau Password akun Anda.' };
+    }
+
     try {
-      // 1. Query Firestore collection 'employees'
-      const deletedSet = getDeletedUserIdsSet();
-      let targetUser: User | undefined;
-      if (isFirebaseConfigured) {
-        const firestoreUser = await firebaseService.findEmployeeByNikOrId(clean, users);
-        if (firestoreUser && !deletedSet.has(firestoreUser.id)) {
-          targetUser = firestoreUser;
-        }
-      }
-
-      // 2. Fallback to local users state
-      if (!targetUser) {
-        const upper = clean.toUpperCase();
-        const cleanDigits = clean.replace(/[^0-9]/g, '');
-
-        targetUser = users.find((u) => {
-          const uNik = (u.nik || '').toUpperCase();
-          const uNikDigits = (u.nik || '').replace(/[^0-9]/g, '');
-          const uName = (u.name || '').toUpperCase();
-          const uId = (u.id || '').toUpperCase();
-
-          // Direct match by NIK, ID, or partial Name
-          if (uNik === upper || uId === upper || uName.includes(upper)) return true;
-          // Match by pure digits (supports 16-digit KTP entered with spaces/dashes)
-          if (cleanDigits.length >= 4 && uNikDigits === cleanDigits) return true;
-          return false;
-        });
-      }
+      const targetUser = await firebaseService.findEmployeeByNikOrId(clean);
 
       if (!targetUser) {
-        return { success: false, message: 'NIK tidak terdaftar dalam sistem.' };
+        return { success: false, message: 'NIK tidak terdaftar di database Firestore.' };
       }
 
-      // Validasi PIN Karyawan
-      const expectedPin = targetUser.pin || '1234';
-      const cleanPin = (pin || '').trim();
-
-      if (!cleanPin) {
-        return { success: false, message: 'Silakan masukkan PIN atau Password akun Anda.' };
+      const storedPin = String(targetUser.pin || '').trim();
+      if (!storedPin || cleanPin !== storedPin) {
+        return { success: false, message: 'PIN atau Password tidak sesuai dengan data akun di Firestore.' };
       }
 
-      if (targetUser.pin && targetUser.pin !== '1234') {
-        if (cleanPin !== targetUser.pin) {
-          return { success: false, message: 'PIN atau Password tidak sesuai dengan data registrasi akun Anda.' };
-        }
-      } else {
-        if (cleanPin !== expectedPin && cleanPin !== '1234' && cleanPin !== '123456') {
-          return { success: false, message: 'PIN salah! Silakan coba lagi.' };
-        }
-      }
-
+      setUsers((prev) => {
+        const exists = prev.some((u) => u.id === targetUser.id);
+        return exists ? prev.map((u) => (u.id === targetUser.id ? targetUser : u)) : [targetUser, ...prev];
+      });
       setCurrentUser(targetUser);
       setIsAdminAuthenticated(false);
       setIsEmployeeAuthenticated(true);
@@ -3800,14 +3526,12 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         sessionStorage.setItem('sipres_employee_auth', 'true');
         sessionStorage.setItem('sipres_employee_id', targetUser.id);
         sessionStorage.setItem('sipres_employee_nik', targetUser.nik || '');
+        sessionStorage.setItem('sipres_employee_profile', JSON.stringify(targetUser));
         localStorage.setItem('sipres_employee_auth', 'true');
         localStorage.setItem('sipres_employee_id', targetUser.id);
         localStorage.setItem('sipres_employee_nik', targetUser.nik || '');
+        localStorage.setItem('sipres_employee_profile', JSON.stringify(targetUser));
       } catch {}
-
-      if (isFirebaseConfigured) {
-        firebaseService.addEmployee(targetUser);
-      }
 
       showToast(
         'Autentikasi Berhasil',
@@ -3816,8 +3540,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       );
       return { success: true, user: targetUser };
     } catch (err) {
-      console.warn('loginEmployee error:', err);
-      return { success: false, message: 'Terjadi kesalahan saat login.' };
+      const rawErr = extractRawErrorMessage(err);
+      showToast('Gagal Login Firestore', rawErr, 'error');
+      return { success: false, message: rawErr };
     }
   };
 
@@ -3837,104 +3562,52 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       localStorage.removeItem('sipres_employee_auth');
       localStorage.removeItem('sipres_employee_id');
       localStorage.removeItem('sipres_employee_nik');
+      localStorage.removeItem('sipres_employee_profile');
       sessionStorage.removeItem('sipres_employee_auth');
       sessionStorage.removeItem('sipres_employee_id');
       sessionStorage.removeItem('sipres_employee_nik');
+      sessionStorage.removeItem('sipres_employee_profile');
     } catch {}
     showToast('Sesi Berakhir', 'Anda telah keluar dari Layanan Mandiri Karyawan.', 'info');
   };
 
-  // Management Verification (Single PIN Gate for Admin & HRD)
+  // Management Verification directly against Firestore collection 'admin_users'
   const loginAdmin = async (
-    pin: string
+    adminId: string,
+    password: string
   ): Promise<{ success: boolean; role?: 'admin' | 'hrd'; message?: string }> => {
-    const cleanPin = pin.trim();
-    if (!cleanPin) {
-      return { success: false, message: 'Silakan masukkan PIN Otoritas Manajemen (Admin atau HRD).' };
+    const cleanId = adminId.trim();
+    const cleanPass = password.trim();
+    if (!cleanId || !cleanPass) {
+      return {
+        success: false,
+        message: 'ID Admin dan Password wajib diisi.',
+      };
     }
 
-    let customHrdPin: string | null = null;
-    let customAdminPin: string | null = null;
     try {
-      customHrdPin = localStorage.getItem('sipres_hrd_pin');
-      customAdminPin = localStorage.getItem('sipres_admin_pin');
-    } catch {}
+      const res = await firebaseService.verifyAdminCredentials(cleanId, cleanPass);
+      if (res.success && res.adminUser) {
+        const matched = res.adminUser;
+        const resolvedMgmtRole: 'admin' | 'hrd' =
+          matched.role === 'hrd' || matched.role === 'manager' ? 'hrd' : 'admin';
+        const resolvedUserRole: UserRole = resolvedMgmtRole === 'hrd' ? 'manager' : 'admin';
 
-    // Check HRD PIN (uses custom PIN once changed, otherwise default 8888 / 5678)
-    const isHrdPin = customHrdPin
-      ? cleanPin === customHrdPin
-      : cleanPin === '8888' || cleanPin === '5678';
-    // Check Admin PIN (uses custom PIN once changed, otherwise default 1234 / 123456)
-    const isAdminPin = customAdminPin
-      ? cleanPin === customAdminPin
-      : cleanPin === '1234' || cleanPin === '123456';
-
-    if (isHrdPin) {
-      setIsEmployeeAuthenticated(false);
-      setManagementRole('hrd');
-      setIsAdminAuthenticated(true);
-      try {
-        sessionStorage.setItem(TAB_MODE_KEY, 'admin');
-        sessionStorage.removeItem('sipres_employee_auth');
-        sessionStorage.removeItem('sipres_employee_id');
-        sessionStorage.removeItem('sipres_employee_nik');
-        localStorage.setItem('sipres_admin_auth', 'true');
-        sessionStorage.setItem('sipres_admin_auth', 'true');
-        localStorage.setItem('sipres_management_role', 'hrd');
-        sessionStorage.setItem('sipres_management_role', 'hrd');
-      } catch {}
-
-      const hrdUser =
-        users.find((u) => u?.id === 'usr-hrd-1' || u?.role === 'manager') ||
-        INITIAL_USERS[1] ||
-        INITIAL_USERS[0];
-      setCurrentUser({ ...hrdUser, role: 'manager' });
-
-      showToast(
-        'Akses HRD Terverifikasi',
-        'PIN HRD valid. Seluruh data operasional & persetujuan cuti/izin tersinkron real-time.',
-        'success'
-      );
-      return { success: true, role: 'hrd' };
-    }
-
-    if (isAdminPin) {
-      setIsEmployeeAuthenticated(false);
-      setManagementRole('admin');
-      setIsAdminAuthenticated(true);
-      try {
-        sessionStorage.setItem(TAB_MODE_KEY, 'admin');
-        sessionStorage.removeItem('sipres_employee_auth');
-        sessionStorage.removeItem('sipres_employee_id');
-        sessionStorage.removeItem('sipres_employee_nik');
-        localStorage.setItem('sipres_admin_auth', 'true');
-        sessionStorage.setItem('sipres_admin_auth', 'true');
-        localStorage.setItem('sipres_management_role', 'admin');
-        sessionStorage.setItem('sipres_management_role', 'admin');
-      } catch {}
-
-      const adminUser =
-        users.find((u) => u?.id === 'usr-admin-1' || u?.role === 'admin') || INITIAL_USERS[0];
-      setCurrentUser({ ...adminUser, role: 'admin' });
-
-      showToast(
-        'Akses Admin Terverifikasi',
-        'PIN Administrator valid. Anda memiliki akses operasional sistem & geofence.',
-        'success'
-      );
-      return { success: true, role: 'admin' };
-    }
-
-    // Firebase fallback verification if configured
-    try {
-      const isValid = await firebaseService.verifyAdminPinOrFirestore(cleanPin);
-      if (isValid) {
         setIsEmployeeAuthenticated(false);
-        setManagementRole('admin');
+        setManagementRole(resolvedMgmtRole);
+        setLoggedAdminMeta(matched);
         setIsAdminAuthenticated(true);
-        const adminUser =
-          users.find((u) => u?.role === 'admin') || users[0] || INITIAL_USERS[0];
-        setCurrentUser(adminUser);
+
+        setCurrentUser({
+          ...DEFAULT_FALLBACK_USER,
+          id: matched.id,
+          name: matched.name || matched.id,
+          email: matched.email || '',
+          role: resolvedUserRole,
+          department: matched.department || '',
+          position: matched.position || '',
+        });
+
         try {
           sessionStorage.setItem(TAB_MODE_KEY, 'admin');
           sessionStorage.removeItem('sipres_employee_auth');
@@ -3942,110 +3615,96 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           sessionStorage.removeItem('sipres_employee_nik');
           localStorage.setItem('sipres_admin_auth', 'true');
           sessionStorage.setItem('sipres_admin_auth', 'true');
-          localStorage.setItem('sipres_management_role', 'admin');
-          sessionStorage.setItem('sipres_management_role', 'admin');
+          localStorage.setItem('sipres_management_role', resolvedMgmtRole);
+          sessionStorage.setItem('sipres_management_role', resolvedMgmtRole);
+          localStorage.setItem('sipres_admin_meta', JSON.stringify(matched));
+          sessionStorage.setItem('sipres_admin_meta', JSON.stringify(matched));
+          localStorage.removeItem('sipres_admin_pin');
+          localStorage.removeItem('sipres_hrd_pin');
         } catch {}
-        return { success: true, role: 'admin' };
+
+        showToast(
+          resolvedMgmtRole === 'hrd' ? 'Akses HRD Terverifikasi' : 'Akses Admin Terverifikasi',
+          `Selamat datang, ${matched.name}. Data tersinkron real-time dengan Firestore.`,
+          'success'
+        );
+        return { success: true, role: resolvedMgmtRole };
       }
-    } catch {}
 
-    return {
-      success: false,
-      message: 'PIN salah! Pastikan Anda memasukkan PIN Admin atau PIN HRD yang benar.',
-    };
-  };
-
-  const updateDashboardPassword = (params: {
-    targetRole: 'admin' | 'hrd';
-    currentPin: string;
-    newPin: string;
-  }): { success: boolean; message: string } => {
-    const cleanCurrent = params.currentPin.trim();
-    const cleanNew = params.newPin.trim();
-
-    if (!cleanCurrent || !cleanNew) {
       return {
         success: false,
-        message: 'Password/PIN saat ini dan password baru wajib diisi.',
+        message: res.message || 'ID Admin atau Password salah.',
+      };
+    } catch {
+      return {
+        success: false,
+        message: 'ID Admin atau Password salah.',
+      };
+    }
+  };
+
+  const updateDashboardPassword = async (params: {
+    docId?: string;
+    adminId: string;
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<{ success: boolean; message: string }> => {
+    const cleanId = params.adminId.trim();
+    const cleanCurrent = params.currentPassword.trim();
+    const cleanNew = params.newPassword.trim();
+
+    if (!cleanId || !cleanCurrent || !cleanNew) {
+      return {
+        success: false,
+        message: 'ID Admin, password saat ini, dan password baru wajib diisi.',
       };
     }
 
     if (cleanNew.length < 4) {
       return {
         success: false,
-        message: 'Password/PIN baru minimal 4 karakter.',
+        message: 'Password baru minimal 4 karakter.',
       };
     }
 
-    const storageKey = params.targetRole === 'admin' ? 'sipres_admin_pin' : 'sipres_hrd_pin';
-    const otherStorageKey = params.targetRole === 'admin' ? 'sipres_hrd_pin' : 'sipres_admin_pin';
-    let savedCurrent: string | null = null;
-    let savedOther: string | null = null;
-    try {
-      savedCurrent = localStorage.getItem(storageKey);
-      savedOther = localStorage.getItem(otherStorageKey);
-    } catch {}
+    const res = await firebaseService.updateAdminPasswordInFirestore({
+      docId: params.docId,
+      adminId: cleanId,
+      currentPassword: cleanCurrent,
+      newPassword: cleanNew,
+    });
 
-    const isCurrentValid =
-      params.targetRole === 'admin'
-        ? savedCurrent
-          ? cleanCurrent === savedCurrent
-          : cleanCurrent === '1234' || cleanCurrent === '123456'
-        : savedCurrent
-        ? cleanCurrent === savedCurrent
-        : cleanCurrent === '8888' || cleanCurrent === '5678';
-
-    if (!isCurrentValid) {
-      return {
-        success: false,
-        message: `Password/PIN ${params.targetRole === 'admin' ? 'Admin' : 'HRD'} saat ini tidak sesuai.`,
-      };
-    }
-
-    // Prevent Admin and HRD PIN collision so the single login gate unambiguously recognizes each role
-    const otherDefaultMatch =
-      params.targetRole === 'admin'
-        ? !savedOther && (cleanNew === '8888' || cleanNew === '5678')
-        : !savedOther && (cleanNew === '1234' || cleanNew === '123456');
-    if ((savedOther && cleanNew === savedOther) || otherDefaultMatch) {
-      return {
-        success: false,
-        message: `Password baru tidak boleh sama dengan Password/PIN ${
-          params.targetRole === 'admin' ? 'HRD' : 'Admin'
-        }.`,
-      };
+    if (!res.success) {
+      return res;
     }
 
     try {
-      localStorage.setItem(storageKey, cleanNew);
+      localStorage.removeItem('sipres_admin_pin');
+      localStorage.removeItem('sipres_hrd_pin');
     } catch {}
 
-    const targetUserId = params.targetRole === 'admin' ? 'usr-admin-1' : 'usr-hrd-1';
-    updateUser(targetUserId, { pin: cleanNew });
-
-    const label = params.targetRole === 'admin' ? 'Dashboard Admin' : 'Dashboard HRD';
     showToast(
-      `Password ${label} Diperbarui`,
-      `Password/PIN baru untuk ${label} telah disimpan dan langsung aktif untuk login berikutnya.`,
+      'Password Admin Diperbarui',
+      `Password untuk ID Admin "${cleanId}" berhasil diubah langsung di database Firestore.`,
       'success'
     );
-    return {
-      success: true,
-      message: `Password/PIN ${label} berhasil diperbarui.`,
-    };
+    return res;
   };
 
   const logoutAdmin = () => {
     setIsAdminAuthenticated(false);
     setManagementRole(null);
+    setLoggedAdminMeta(null);
     try {
       if (sessionStorage.getItem(TAB_MODE_KEY) === 'admin') {
         sessionStorage.removeItem(TAB_MODE_KEY);
       }
       localStorage.removeItem('sipres_admin_auth');
       localStorage.removeItem('sipres_management_role');
+      localStorage.removeItem('sipres_admin_meta');
       sessionStorage.removeItem('sipres_admin_auth');
       sessionStorage.removeItem('sipres_management_role');
+      sessionStorage.removeItem('sipres_admin_meta');
     } catch {}
     showToast('Keluar', 'Sesi otoritas manajemen telah diakhiri.', 'info');
   };
@@ -4069,12 +3728,9 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     };
 
     try {
-      const savedUsers = readIfChanged('sipres_custom_users');
-      if (savedUsers) {
-        const parsed = JSON.parse(savedUsers);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          setUsers(parsed);
-        }
+      if (isFirebaseConfigured && !firebaseUser) {
+        const liveEmployees = await firebaseService.getAllEmployees();
+        setUsers(liveEmployees.filter((u) => u && u.id && !u.id.startsWith('usr-emp-')));
       }
 
       const savedAtt = readIfChanged('sipres_custom_attendances');
@@ -4188,21 +3844,8 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
           : currentUser?.role || 'employee';
         const remote = await firebaseService.fetchAllSnapshot(effectiveRole);
         if (remote) {
-          if (remote.employees && remote.employees.length > 0) {
-            setUsers((prev) => {
-              const map = new Map<string, User>();
-              prev.forEach((p) => {
-                if (isProtectedManagementUser(p) || !deletedSet.has(p.id)) {
-                  map.set(p.id, p);
-                }
-              });
-              remote.employees?.forEach((u) => {
-                if ((isProtectedManagementUser(u) || !deletedSet.has(u.id)) && !u.id.startsWith('usr-emp-')) {
-                  map.set(u.id, u);
-                }
-              });
-              return Array.from(map.values());
-            });
+          if (remote.employees) {
+            setUsers(remote.employees.filter((u) => u && u.id && !u.id.startsWith('usr-emp-')));
           }
           if (remote.attendances && remote.attendances.length > 0) {
             const validAtt = remote.attendances.filter(
@@ -4540,6 +4183,7 @@ export const AttendanceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         setManagementRole,
         isHRD,
         isAdminRole,
+        loggedAdminMeta,
         loginAdmin,
         updateDashboardPassword,
         logoutAdmin,

@@ -12,13 +12,17 @@ import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseConfigJson from '../firebase-applet-config.json';
 
-export const firebaseConfig = firebaseConfigJson;
+export const firebaseConfig = {
+  ...firebaseConfigJson,
+  projectId: firebaseConfigJson.projectId || 'hadirku-app-5721c',
+  firestoreDatabaseId: firebaseConfigJson.firestoreDatabaseId || '(default)',
+};
 
 // Initialize Firebase App without duplicate initializations
 export const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
 
-// Initialize Firebase Services (explicitly binding firestoreDatabaseId from firebase-applet-config.json)
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// Initialize Firebase Services using standard default Firestore instance for projectId hadirku-app-5721c
+export const db = getFirestore(app);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();

@@ -124,9 +124,9 @@ export const EmployeeLogin: React.FC = () => {
       } else {
         setErrorMessage(res.message || 'NIK atau PIN tidak sesuai.');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('Login error:', err);
-      setErrorMessage('Gagal memverifikasi akun karyawan.');
+      setErrorMessage(err?.message || String(err) || 'Gagal memverifikasi akun karyawan.');
     } finally {
       setIsLoading(false);
     }
@@ -208,7 +208,7 @@ export const EmployeeLogin: React.FC = () => {
         setRegError(res.message || 'Registrasi gagal.');
       }
     } catch (err: any) {
-      setRegError(err?.message || 'Terjadi kesalahan saat registrasi.');
+      setRegError(err?.message || String(err) || 'Terjadi kesalahan saat registrasi.');
     } finally {
       setIsRegistering(false);
     }
@@ -376,7 +376,7 @@ export const EmployeeLogin: React.FC = () => {
             {errorMessage && (
               <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 flex items-start gap-2 text-xs text-rose-700 dark:text-rose-300 animate-in fade-in">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{errorMessage}</span>
+                <span className="break-words min-w-0">{errorMessage}</span>
               </div>
             )}
 
@@ -674,9 +674,9 @@ export const EmployeeLogin: React.FC = () => {
               </div>
 
               {regError && (
-                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{regError}</span>
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 flex items-start gap-1.5 text-xs">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span className="break-words min-w-0">{regError}</span>
                 </div>
               )}
 

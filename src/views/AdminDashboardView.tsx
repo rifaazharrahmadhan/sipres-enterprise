@@ -34,11 +34,13 @@ import {
   Sliders,
   Edit3,
   QrCode,
+  KeyRound,
 } from 'lucide-react';
 import { useAttendance } from '../context/AttendanceContext';
 import { AttendanceRecord, LeaveRequest, OfficeLocation } from '../types/attendance';
 import { Tooltip } from '../components/Tooltip';
 import { DigitalPermitFormModal } from '../components/DigitalPermitFormModal';
+import { AccountSettingsModal } from '../components/AccountSettingsModal';
 import { UserAvatar } from '../components/UserAvatar';
 import { ExportDropdownButton } from '../components/ExportDropdownButton';
 import { ExportFormat, runExportFormat } from '../utils/exportUtils';
@@ -84,6 +86,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [isBarcodeConfirmOpen, setIsBarcodeConfirmOpen] = useState(false);
   const [isEditBarcodeTimeOpen, setIsEditBarcodeTimeOpen] = useState(false);
   const [editBarcodeTimeValue, setEditBarcodeTimeValue] = useState(barcodeResetTime || '05:30');
+  const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
 
   // Modal inspection state
   const [selectedAttendance, setSelectedAttendance] = useState<AttendanceRecord | null>(null);
@@ -385,6 +388,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             onSelectFormat={handleExportData}
             buttonClassName="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-slate-900 dark:hover:text-white bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 shadow-2xs transition-colors cursor-pointer"
           />
+
+          <button
+            onClick={() => setIsChangePasswordOpen(true)}
+            className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-semibold text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/50 border border-rose-200 dark:border-rose-800/70 transition-colors cursor-pointer"
+            title="Ubah password login Dashboard Admin di Firestore"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>Ganti Password</span>
+          </button>
 
           <button
             onClick={() => {
@@ -1424,6 +1436,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
         </div>
       )}
+      {/* Change Admin Password Modal (Firestore admin_users) */}
+      <AccountSettingsModal
+        isOpen={isChangePasswordOpen}
+        onClose={() => setIsChangePasswordOpen(false)}
+      />
     </div>
   );
 };

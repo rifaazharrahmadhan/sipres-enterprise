@@ -33,7 +33,6 @@ import {
   RemoteWorkStatus,
   CompanyProfile,
 } from '../types/attendance';
-import { INITIAL_LEAVES } from '../data/mockData';
 
 function stripUndefined<T extends Record<string, any>>(obj: T): Record<string, any> {
   const cleaned: Record<string, any> = {};
@@ -481,7 +480,7 @@ export const firebaseService = {
     if (!isFirebaseConfigured || !auth.currentUser) return;
     const path = `leave_requests/${requestId}`;
     try {
-      const fallback = fullRequest || INITIAL_LEAVES.find((l) => l.id === requestId);
+      const fallback = fullRequest;
 
       const updateData: Record<string, any> = stripUndefined({
         status,
@@ -969,80 +968,8 @@ export const firebaseService = {
   },
 
   // ====================================================================
-  // 9. MASTER DATA SEEDING & USER MANAGEMENT
+  // 9. USER MANAGEMENT
   // ====================================================================
-
-  async seedMasterDataIfEmpty(data: {
-    offices: OfficeLocation[];
-    shifts: Shift[];
-    users: User[];
-    leaveRequests?: LeaveRequest[];
-    companyProfile?: CompanyProfile;
-    barcodeCycle?: { token: string; updatedAt: string; resetTime?: string };
-  }) {
-    if (!isFirebaseConfigured || !auth.currentUser) return;
-
-    try {
-      const officeCol = await getDocs(collection(db, 'offices'));
-      if (officeCol.empty) {
-        for (const ofc of data.offices) {
-          await setDoc(doc(db, 'offices', ofc.id), stripUndefined(ofc));
-        }
-      }
-
-      const shiftCol = await getDocs(collection(db, 'shifts'));
-      if (shiftCol.empty) {
-        for (const shf of data.shifts) {
-          await setDoc(doc(db, 'shifts', shf.id), stripUndefined(shf));
-        }
-      }
-
-      const usersCol = await getDocs(collection(db, 'users'));
-      if (usersCol.empty) {
-        for (const usr of data.users) {
-          await setDoc(doc(db, 'users', usr.id), stripUndefined(usr));
-        }
-      }
-
-      const leaveCol = await getDocs(collection(db, 'leave_requests'));
-      if (leaveCol.empty) {
-        const initialLeaves = data.leaveRequests || INITIAL_LEAVES;
-        for (const l of initialLeaves) {
-          await setDoc(
-            doc(db, 'leave_requests', l.id),
-            stripUndefined({
-              ...l,
-              serverCreated: serverTimestamp(),
-            })
-          );
-        }
-      }
-
-      const settingsCol = await getDocs(collection(db, 'app_settings'));
-      if (settingsCol.empty) {
-        if (data.companyProfile) {
-          await setDoc(doc(db, 'app_settings', 'company_profile'), {
-            id: 'company_profile',
-            ...data.companyProfile,
-            updatedAt: new Date().toISOString(),
-          });
-        }
-        if (data.barcodeCycle) {
-          await setDoc(
-            doc(db, 'app_settings', 'barcode_cycle'),
-            stripUndefined({
-              id: 'barcode_cycle',
-              token: data.barcodeCycle.token,
-              updatedAt: data.barcodeCycle.updatedAt,
-              resetTime: data.barcodeCycle.resetTime,
-            })
-          );
-        }
-      }
-    } catch (err) {
-      safeHandleFirestoreError(err, OperationType.WRITE, 'master_seed');
-    }
-  },
 
   async deleteUser(userId: string) {
     if (!isFirebaseConfigured || !auth.currentUser) return;
@@ -1106,216 +1033,149 @@ export const firebaseService = {
   },
 
   // ====================================================================
-  // 10. EMPLOYEES COLLECTION (Master Data & Dynamic Login by NIK)
+  // 10. EMPLOYEES COLLECTION (Direct Firestore Registration & NIK+PIN Login)
   // ====================================================================
 
-  async seedEmployeesIfEmpty(initialUsers: User[], deletedIds: string[] = []) {
-    if (!isFirebaseConfigured || !auth.currentUser) return;
-    const deletedSet = new Set(deletedIds);
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const storedDeleted: string[] = JSON.parse(localStorage.getItem('sipres_deleted_users') || '[]');
-        storedDeleted.forEach((id) => deletedSet.add(id));
-      }
-    } catch {}
-
-    const allowedUsers = initialUsers.filter(
-      (u) =>
-        u.role === 'admin' ||
-        u.role === 'manager' ||
-        u.id === 'usr-admin-1' ||
-        u.id === 'usr-hrd-1' ||
-        !deletedSet.has(u.id)
-    );
-    if (allowedUsers.length === 0) return;
-
-    try {
-      const colRef = collection(db, 'employees');
-      const snap = await getDocs(colRef);
-      if (snap.empty) {
-        for (const u of allowedUsers) {
-          await setDoc(doc(db, 'employees', u.id), stripUndefined(u));
-        }
-      } else {
-        for (const u of allowedUsers) {
-          const docRef = doc(db, 'employees', u.id);
-          const docSnap = await getDoc(docRef).catch(() => null);
-          if (docSnap && docSnap.exists()) {
-            const data = docSnap.data();
-            if (data.name?.includes('Diana') || data.name?.includes('Rian')) {
-              await setDoc(docRef, stripUndefined(u), { merge: true }).catch(() => {});
-            }
-          } else {
-            await setDoc(docRef, stripUndefined(u)).catch(() => {});
-          }
-        }
-      }
-    } catch (err) {
-      safeHandleFirestoreError(err, OperationType.WRITE, 'employees');
-    }
-  },
-
   async checkNikExists(nik: string, excludeUserId?: string): Promise<boolean> {
-    if (!isFirebaseConfigured || !auth.currentUser) return false;
-    const normalizedTarget = nik.trim().replace(/[^a-z0-9]/gi, '').toLowerCase();
+    if (!isFirebaseConfigured) {
+      throw new Error('Database Firebase belum terkonfigurasi.');
+    }
+    const cleanTarget = nik.trim();
+    const normalizedTarget = cleanTarget.replace(/[^a-z0-9]/gi, '').toLowerCase();
     if (!normalizedTarget) return false;
 
-    const deletedSet = new Set<string>();
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const storedDeleted: string[] = JSON.parse(localStorage.getItem('sipres_deleted_users') || '[]');
-        storedDeleted.forEach((id) => deletedSet.add(id));
-      }
-    } catch {}
+    const employeesRef = collection(db, 'employees');
+    const exactSnap = await getDocs(query(employeesRef, where('nik', '==', cleanTarget)));
+    for (const d of exactSnap.docs) {
+      const u = d.data() as User;
+      const uid = u.id || d.id;
+      if (excludeUserId && uid === excludeUserId) continue;
+      return true;
+    }
 
-    try {
-      const cols =
-        auth.currentUser.email === 'projectrifaazharr@gmail.com'
-          ? ['employees', 'users']
-          : ['employees'];
-      for (const colName of cols) {
-        const snap = await getDocs(collection(db, colName)).catch(() => null);
-        if (snap && !snap.empty) {
-          for (const d of snap.docs) {
-            const u = d.data() as User;
-            const uid = u.id || d.id;
-            if (deletedSet.has(uid)) continue;
-            if (excludeUserId && uid === excludeUserId) continue;
-            const uNikNormalized = (u.nik || '').trim().replace(/[^a-z0-9]/gi, '').toLowerCase();
-            if (uNikNormalized && uNikNormalized === normalizedTarget) {
-              return true;
-            }
-          }
-        }
+    const allSnap = await getDocs(query(employeesRef, where('id', '>', '')));
+    for (const d of allSnap.docs) {
+      const u = d.data() as User;
+      const uid = u.id || d.id;
+      if (excludeUserId && uid === excludeUserId) continue;
+      const uNikNormalized = (u.nik || '').trim().replace(/[^a-z0-9]/gi, '').toLowerCase();
+      if (uNikNormalized && uNikNormalized === normalizedTarget) {
+        return true;
       }
-    } catch (err) {
-      safeHandleFirestoreError(err, OperationType.LIST, 'employees');
     }
     return false;
   },
 
-  async findEmployeeByNikOrId(nikOrId: string, fallbackUsers?: User[]): Promise<User | null> {
-    if (!isFirebaseConfigured || !auth.currentUser) return null;
+  async findEmployeeByNikOrId(nikOrId: string): Promise<User | null> {
+    if (!isFirebaseConfigured) {
+      throw new Error('Database Firebase belum terkonfigurasi.');
+    }
     const cleanQuery = nikOrId.trim();
     const upperQuery = cleanQuery.toUpperCase();
+    const employeesRef = collection(db, 'employees');
 
-    try {
-      const employeesRef = collection(db, 'employees');
+    const qNik = query(employeesRef, where('nik', '==', cleanQuery));
+    const qSnap = await getDocs(qNik);
+    if (!qSnap.empty) {
+      return qSnap.docs[0].data() as User;
+    }
 
+    if (upperQuery !== cleanQuery) {
+      const qUpper = query(employeesRef, where('nik', '==', upperQuery));
+      const qUpperSnap = await getDocs(qUpper);
+      if (!qUpperSnap.empty) {
+        return qUpperSnap.docs[0].data() as User;
+      }
+    }
+
+    if (/^[a-zA-Z0-9_-]+$/.test(cleanQuery)) {
       const directDoc = await getDoc(doc(db, 'employees', cleanQuery));
       if (directDoc.exists()) {
         return directDoc.data() as User;
       }
-
-      const qNik = query(employeesRef, where('nik', '==', cleanQuery));
-      const qSnap = await getDocs(qNik);
-      if (!qSnap.empty) {
-        return qSnap.docs[0].data() as User;
-      }
-
-      if (upperQuery !== cleanQuery) {
-        const qUpper = query(employeesRef, where('nik', '==', upperQuery));
-        const qUpperSnap = await getDocs(qUpper);
-        if (!qUpperSnap.empty) {
-          return qUpperSnap.docs[0].data() as User;
-        }
-      }
-
-      const qId = query(employeesRef, where('id', '==', cleanQuery));
-      const qIdSnap = await getDocs(qId);
-      if (!qIdSnap.empty) {
-        return qIdSnap.docs[0].data() as User;
-      }
-
-      const allDocs = await getDocs(employeesRef);
-      if (allDocs.empty && fallbackUsers && fallbackUsers.length > 0) {
-        for (const u of fallbackUsers) {
-          await setDoc(doc(db, 'employees', u.id), stripUndefined(u));
-        }
-        for (const u of fallbackUsers) {
-          const uNik = (u.nik || '').toUpperCase();
-          const uName = (u.name || '').toUpperCase();
-          const uId = (u.id || '').toUpperCase();
-          if (uNik === upperQuery || uId === upperQuery || uName.includes(upperQuery)) {
-            return u;
-          }
-        }
-      }
-
-      if (!allDocs.empty) {
-        for (const d of allDocs.docs) {
-          const u = d.data() as User;
-          const uNik = (u.nik || '').toUpperCase();
-          const uName = (u.name || '').toUpperCase();
-          const uId = (u.id || '').toUpperCase();
-          const uNikDigits = (u.nik || '').replace(/[^0-9]/g, '');
-          const digitsQuery = cleanQuery.replace(/[^0-9]/g, '');
-
-          if (
-            uNik === upperQuery ||
-            uId === upperQuery ||
-            (digitsQuery.length >= 4 && uNikDigits === digitsQuery) ||
-            uName.includes(upperQuery)
-          ) {
-            return u;
-          }
-        }
-      }
-
-      if (auth.currentUser.email === 'projectrifaazharr@gmail.com') {
-        const usersRef = collection(db, 'users');
-        const uSnap = await getDocs(query(usersRef, where('nik', '==', cleanQuery)));
-        if (!uSnap.empty) {
-          return uSnap.docs[0].data() as User;
-        }
-      }
-
-      return null;
-    } catch (err) {
-      safeHandleFirestoreError(err, OperationType.GET, `employees/${cleanQuery}`);
-      return null;
     }
+
+    const qId = query(employeesRef, where('id', '==', cleanQuery));
+    const qIdSnap = await getDocs(qId);
+    if (!qIdSnap.empty) {
+      return qIdSnap.docs[0].data() as User;
+    }
+
+    const allDocs = await getDocs(query(employeesRef, where('id', '>', '')));
+    const digitsQuery = cleanQuery.replace(/[^0-9]/g, '');
+    for (const d of allDocs.docs) {
+      const u = d.data() as User;
+      const uNik = (u.nik || '').toUpperCase();
+      const uId = (u.id || d.id || '').toUpperCase();
+      const uNikDigits = (u.nik || '').replace(/[^0-9]/g, '');
+
+      if (
+        uNik === upperQuery ||
+        uId === upperQuery ||
+        (digitsQuery.length >= 4 && uNikDigits === digitsQuery)
+      ) {
+        return u;
+      }
+    }
+
+    return null;
   },
 
-  subscribeEmployees(onUpdate: (employees: User[]) => void) {
-    if (!isFirebaseConfigured || !auth.currentUser) return () => {};
-    const colRef = collection(db, 'employees');
+  async getAllEmployees(): Promise<User[]> {
+    if (!isFirebaseConfigured) return [];
+    const snap = await getDocs(query(collection(db, 'employees'), where('id', '>', '')));
+    const map = new Map<string, User>();
+    snap.docs.forEach((d) => {
+      const data = d.data() as User;
+      const id = data?.id || d.id;
+      if (data && id) {
+        map.set(id, { ...data, id });
+      }
+    });
+    return Array.from(map.values());
+  },
+
+  subscribeEmployees(
+    onUpdate: (employees: User[]) => void,
+    onError?: (error: unknown) => void
+  ) {
+    if (!isFirebaseConfigured) return () => {};
+    const colRef = query(collection(db, 'employees'), where('id', '>', ''));
     return onSnapshot(
       colRef,
       (snapshot) => {
         const map = new Map<string, User>();
         snapshot.docs.forEach((d) => {
           const data = d.data() as User;
-          if (data && data.id) {
-            map.set(data.id, data);
+          const id = data?.id || d.id;
+          if (data && id) {
+            map.set(id, { ...data, id });
           }
         });
         onUpdate(Array.from(map.values()));
       },
       (error) => {
-        safeHandleFirestoreError(error, OperationType.LIST, 'employees');
+        if (onError) {
+          onError(error);
+        } else {
+          safeHandleFirestoreError(error, OperationType.LIST, 'employees');
+        }
       }
     );
   },
 
-  async addEmployee(user: User) {
-    if (!isFirebaseConfigured || !auth.currentUser) return;
-    const currentUid = auth.currentUser.uid;
-    try {
-      const payload = stripUndefined({
-        ...user,
-        authUid: user.authUid || currentUid,
-      });
-      const writes: Promise<void>[] = [setDoc(doc(db, 'employees', user.id), payload, { merge: true })];
-      if (
-        currentUid === user.id ||
-        isPrivilegedFirebaseAccount()
-      ) {
-        writes.push(setDoc(doc(db, 'users', user.id), payload, { merge: true }).catch(() => {}));
-      }
-      await Promise.all(writes);
-    } catch (err) {
-      safeHandleFirestoreError(err, OperationType.WRITE, `employees/${user.id}`);
+  async addEmployee(user: User): Promise<void> {
+    if (!isFirebaseConfigured) {
+      throw new Error('Database Firebase belum terkonfigurasi.');
+    }
+    const currentUid = auth.currentUser?.uid;
+    const payload = stripUndefined({
+      ...user,
+      ...(currentUid ? { authUid: user.authUid || currentUid } : {}),
+    });
+    await setDoc(doc(db, 'employees', user.id), payload);
+    if (currentUid && (currentUid === user.id || isPrivilegedFirebaseAccount())) {
+      await setDoc(doc(db, 'users', user.id), payload, { merge: true }).catch(() => {});
     }
   },
 
@@ -1364,83 +1224,6 @@ export const firebaseService = {
     }
   },
 
-  async syncLocalUsersToFirestore(localUsers: User[]) {
-    if (!isFirebaseConfigured || !auth.currentUser || !isPrivilegedFirebaseAccount()) return;
-    const currentUid = auth.currentUser.uid;
-    try {
-      const snap = await getDocs(collection(db, 'employees'));
-      const existingIds = new Set(snap.docs.map((d) => d.id));
-      for (const u of localUsers) {
-        if (!existingIds.has(u.id)) {
-          await setDoc(
-            doc(db, 'employees', u.id),
-            stripUndefined({
-              ...u,
-              authUid: u.authUid || currentUid,
-            }),
-            { merge: true }
-          ).catch(() => {});
-        }
-      }
-    } catch (err) {
-      console.warn('syncLocalUsersToFirestore warning:', err);
-    }
-  },
-
-  async cleanupWorkspaceToSingleEmployee(keepUsers: User[]) {
-    if (!isFirebaseConfigured || !auth.currentUser || !isPrivilegedFirebaseAccount()) return;
-    const currentUid = auth.currentUser.uid;
-    const keepIds = new Set(keepUsers.map((u) => u.id));
-    try {
-      // 1. Clean employees & users collections so only keepUsers remain
-      for (const colName of ['employees', 'users'] as const) {
-        const snap = await getDocs(collection(db, colName)).catch(() => null);
-        if (snap) {
-          await Promise.all(
-            snap.docs
-              .filter((d) => !keepIds.has(d.id))
-              .map((d) => deleteDoc(doc(db, colName, d.id)).catch(() => {}))
-          );
-        }
-      }
-
-      // 2. Ensure keepUsers exist cleanly in Firestore
-      for (const u of keepUsers) {
-        const payload = stripUndefined({
-          ...u,
-          authUid: u.authUid || currentUid,
-        });
-        await setDoc(doc(db, 'employees', u.id), payload, { merge: true }).catch(() => {});
-        await setDoc(doc(db, 'users', u.id), payload, { merge: true }).catch(() => {});
-      }
-
-      // 3. Remove legacy admin_users doc if present
-      await deleteDoc(doc(db, 'admin_users', 'usr-admin-01')).catch(() => {});
-
-      // 4. Clear stale operational test collections for clean start
-      const collectionsToReset = [
-        'attendances',
-        'attendance_records',
-        'leave_requests',
-        'remote_work_requests',
-        'helpdesk_tickets',
-        'notifications',
-      ];
-      await Promise.all(
-        collectionsToReset.map(async (colName) => {
-          const snap = await getDocs(collection(db, colName)).catch(() => null);
-          if (snap && !snap.empty) {
-            await Promise.all(
-              snap.docs.map((d) => deleteDoc(doc(db, colName, d.id)).catch(() => {}))
-            );
-          }
-        })
-      );
-    } catch (err) {
-      console.warn('cleanupWorkspaceToSingleEmployee warning:', err);
-    }
-  },
-
   async fetchAllSnapshot(userRole: string): Promise<{
     employees?: User[];
     attendances?: AttendanceRecord[];
@@ -1453,7 +1236,19 @@ export const firebaseService = {
     companyProfile?: Partial<CompanyProfile>;
     barcodeCycle?: { token: string; updatedAt: string; resetTime?: string };
   } | null> {
-    if (!isFirebaseConfigured || !auth.currentUser) return null;
+    if (!isFirebaseConfigured) return null;
+    if (!auth.currentUser) {
+      try {
+        const empSnap = await getDocs(query(collection(db, 'employees'), where('id', '>', '')));
+        const employees = empSnap.docs.map((d) => {
+          const data = d.data() as User;
+          return { ...data, id: data?.id || d.id };
+        });
+        return { employees };
+      } catch {
+        return null;
+      }
+    }
     const isPrivileged = userRole === 'admin' || userRole === 'manager' || isPrivilegedFirebaseAccount();
 
     try {
@@ -1469,7 +1264,7 @@ export const firebaseService = {
         notifSnap,
         settingsSnap,
       ] = await Promise.all([
-        getDocs(collection(db, 'employees')).catch(() => null),
+        getDocs(query(collection(db, 'employees'), where('id', '>', ''))).catch(() => null),
         getDocs(
           isPrivileged
             ? collection(db, 'attendance_records')
@@ -1589,54 +1384,262 @@ export const firebaseService = {
   },
 
   // ====================================================================
-  // 11. ADMIN VERIFICATION (PIN & Firestore admin_users)
+  // 11. ADMIN VERIFICATION & PASSWORD MANAGEMENT (Firestore admin_users)
   // ====================================================================
 
-  async seedAdminUsersIfEmpty() {
-    if (!isFirebaseConfigured || !auth.currentUser) return;
+  async verifyAdminCredentials(
+    adminId: string,
+    password: string
+  ): Promise<{
+    success: boolean;
+    docId?: string;
+    adminUser?: {
+      docId: string;
+      id: string;
+      name: string;
+      email?: string;
+      role: 'admin' | 'manager' | 'hrd';
+      department?: string;
+      position?: string;
+    };
+    message?: string;
+  }> {
+    const cleanId = adminId.trim();
+    const cleanPass = password.trim();
+
+    if (!cleanId || !cleanPass) {
+      return { success: false, message: 'ID Admin dan Password wajib diisi.' };
+    }
+
+    if (!isFirebaseConfigured) {
+      return {
+        success: false,
+        message: 'Database Firebase belum terkonfigurasi.',
+      };
+    }
+
     try {
-      const snap = await getDocs(collection(db, 'admin_users'));
-      if (snap.empty) {
-        await setDoc(doc(db, 'admin_users', 'usr-admin-1'), {
-          id: 'usr-admin-1',
-          name: 'Rifa Azhar Rahmadhan',
-          email: 'rifa.azhar@hadirku.co.id',
-          pin: '1234',
-          role: 'admin',
-          department: 'Human Resources & General Affairs',
-          position: 'System Administrator & HR Lead',
+      const candidates: Array<{ docId: string; data: Record<string, any> }> = [];
+      if (/^[a-zA-Z0-9_-]+$/.test(cleanId)) {
+        const directSnap = await getDoc(doc(db, 'admin_users', cleanId));
+        if (directSnap.exists()) {
+          candidates.push({
+            docId: directSnap.id,
+            data: directSnap.data() as Record<string, any>,
+          });
+        }
+      }
+
+      if (candidates.length === 0) {
+        const q = query(collection(db, 'admin_users'), where('id', '==', cleanId));
+        const snap = await getDocs(q);
+        snap.forEach((d) => {
+          candidates.push({ docId: d.id, data: d.data() as Record<string, any> });
         });
       }
+
+      for (const item of candidates) {
+        const docAdminId = String(item.data.id ?? item.docId).trim();
+        if (docAdminId !== cleanId) continue;
+
+        const hasPassword =
+          typeof item.data.password === 'string' && item.data.password.length > 0;
+        const hasPin =
+          typeof item.data.pin === 'string' && item.data.pin.length > 0;
+        const passwordMatches =
+          (hasPassword && String(item.data.password) === cleanPass) ||
+          (hasPin && String(item.data.pin) === cleanPass);
+
+        if (passwordMatches) {
+          const rawRole = String(item.data.role || 'admin').toLowerCase();
+          const role: 'admin' | 'manager' | 'hrd' =
+            rawRole === 'hrd' ? 'hrd' : rawRole === 'manager' ? 'manager' : 'admin';
+
+          return {
+            success: true,
+            docId: item.docId,
+            adminUser: {
+              docId: item.docId,
+              id: docAdminId,
+              name: String(item.data.name || docAdminId),
+              email: item.data.email ? String(item.data.email) : undefined,
+              role,
+              department: item.data.department ? String(item.data.department) : undefined,
+              position: item.data.position ? String(item.data.position) : undefined,
+            },
+          };
+        }
+      }
+
+      return {
+        success: false,
+        message: 'ID Admin atau Password salah.',
+      };
     } catch (e) {
-      safeHandleFirestoreError(e, OperationType.WRITE, 'admin_users');
+      safeHandleFirestoreError(e, OperationType.GET, 'admin_users');
+      return {
+        success: false,
+        message: 'Gagal memeriksa kredensial Admin ke database.',
+      };
     }
   },
 
-  async verifyAdminPinOrFirestore(pin: string): Promise<boolean> {
-    const trimmed = pin.trim();
-    let customAdminPin: string | null = null;
+  async getAdminUsersSummary(
+    targetAdminId?: string,
+    targetDocId?: string
+  ): Promise<
+    Array<{
+      docId: string;
+      id: string;
+      name: string;
+      email?: string;
+      role: 'admin' | 'manager' | 'hrd';
+      department?: string;
+      position?: string;
+    }>
+  > {
+    if (!isFirebaseConfigured) return [];
+    const mapDocToSummary = (docId: string, data: Record<string, any>) => {
+      const rawRole = String(data.role || 'admin').toLowerCase();
+      const role: 'admin' | 'manager' | 'hrd' =
+        rawRole === 'hrd' ? 'hrd' : rawRole === 'manager' ? 'manager' : 'admin';
+      return {
+        docId,
+        id: String(data.id ?? docId),
+        name: String(data.name || data.id || docId),
+        email: data.email ? String(data.email) : undefined,
+        role,
+        department: data.department ? String(data.department) : undefined,
+        position: data.position ? String(data.position) : undefined,
+      };
+    };
+
     try {
-      customAdminPin = localStorage.getItem('sipres_admin_pin');
-    } catch {}
-    if (customAdminPin) {
-      if (trimmed === customAdminPin) return true;
-    } else if (trimmed === '1234' || trimmed === '123456') {
-      return true;
-    }
-    if (!isFirebaseConfigured || !auth.currentUser) return false;
-    try {
-      const q = query(collection(db, 'admin_users'), where('pin', '==', trimmed));
-      const snap = await getDocs(q);
-      if (!snap.empty) {
-        return true;
+      if (isPrivilegedFirebaseAccount()) {
+        const snap = await getDocs(query(collection(db, 'admin_users'), where('id', '>', '')));
+        return snap.docs.map((d) => mapDocToSummary(d.id, d.data() as Record<string, any>));
       }
-      const direct = await getDoc(doc(db, 'admin_users', trimmed));
-      if (direct.exists()) {
-        return true;
+
+      const cleanDocId = targetDocId?.trim();
+      if (cleanDocId && /^[a-zA-Z0-9_-]+$/.test(cleanDocId)) {
+        const directSnap = await getDoc(doc(db, 'admin_users', cleanDocId));
+        if (directSnap.exists()) {
+          return [mapDocToSummary(directSnap.id, directSnap.data() as Record<string, any>)];
+        }
       }
+
+      const cleanAdminId = targetAdminId?.trim();
+      if (cleanAdminId) {
+        const q = query(collection(db, 'admin_users'), where('id', '==', cleanAdminId));
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          return snap.docs.map((d) => mapDocToSummary(d.id, d.data() as Record<string, any>));
+        }
+        if (/^[a-zA-Z0-9_-]+$/.test(cleanAdminId)) {
+          const fallbackSnap = await getDoc(doc(db, 'admin_users', cleanAdminId));
+          if (fallbackSnap.exists()) {
+            return [mapDocToSummary(fallbackSnap.id, fallbackSnap.data() as Record<string, any>)];
+          }
+        }
+      }
+
+      return [];
     } catch (e) {
-      safeHandleFirestoreError(e, OperationType.GET, 'admin_users');
+      console.warn('getAdminUsersSummary warning:', e);
+      return [];
     }
-    return false;
+  },
+
+  async updateAdminPasswordInFirestore(params: {
+    docId?: string;
+    adminId: string;
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<{ success: boolean; message: string }> {
+    const cleanId = params.adminId.trim();
+    const cleanCurrent = params.currentPassword.trim();
+    const cleanNew = params.newPassword.trim();
+
+    if (!cleanId) {
+      return { success: false, message: 'ID Admin wajib diisi.' };
+    }
+    if (!cleanCurrent || !cleanNew) {
+      return { success: false, message: 'Password saat ini dan password baru wajib diisi.' };
+    }
+    if (cleanNew.length < 4) {
+      return { success: false, message: 'Password baru minimal 4 karakter.' };
+    }
+    if (!isFirebaseConfigured) {
+      return { success: false, message: 'Database Firebase belum terkonfigurasi.' };
+    }
+
+    try {
+      let targetDocId = params.docId?.trim() || '';
+      let targetData: Record<string, any> | null = null;
+
+      if (targetDocId) {
+        const directSnap = await getDoc(doc(db, 'admin_users', targetDocId));
+        if (directSnap.exists()) {
+          targetData = directSnap.data() as Record<string, any>;
+        } else {
+          targetDocId = '';
+        }
+      }
+
+      if (!targetData) {
+        const q = query(collection(db, 'admin_users'), where('id', '==', cleanId));
+        const snap = await getDocs(q);
+        if (!snap.empty) {
+          targetDocId = snap.docs[0].id;
+          targetData = snap.docs[0].data() as Record<string, any>;
+        } else if (/^[a-zA-Z0-9_-]+$/.test(cleanId)) {
+          const fallbackSnap = await getDoc(doc(db, 'admin_users', cleanId));
+          if (fallbackSnap.exists()) {
+            targetDocId = fallbackSnap.id;
+            targetData = fallbackSnap.data() as Record<string, any>;
+          }
+        }
+      }
+
+      if (!targetData || !targetDocId) {
+        return {
+          success: false,
+          message: `Akun dengan ID Admin "${cleanId}" tidak ditemukan di database.`,
+        };
+      }
+
+      const hasPassword =
+        typeof targetData.password === 'string' && targetData.password.length > 0;
+      const hasPin =
+        typeof targetData.pin === 'string' && targetData.pin.length > 0;
+      const currentMatches =
+        (hasPassword && String(targetData.password) === cleanCurrent) ||
+        (hasPin && String(targetData.pin) === cleanCurrent);
+
+      if (!currentMatches) {
+        return {
+          success: false,
+          message: 'Password saat ini salah.',
+        };
+      }
+
+      await updateDoc(doc(db, 'admin_users', targetDocId), {
+        password: cleanNew,
+        pin: cleanNew,
+        updatedAt: new Date().toISOString(),
+      });
+
+      return {
+        success: true,
+        message: `Password untuk ID Admin "${cleanId}" berhasil diperbarui di database.`,
+      };
+    } catch (e) {
+      safeHandleFirestoreError(e, OperationType.UPDATE, 'admin_users');
+      return {
+        success: false,
+        message: 'Gagal menyimpan password baru ke database Firebase.',
+      };
+    }
   },
 };
+

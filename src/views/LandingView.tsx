@@ -21,6 +21,8 @@ import {
   Trash2,
   History,
   X,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useAttendance, findDuplicateNikUser, normalizeNikValue } from '../context/AttendanceContext';
 import { processFormalPhotoFile } from '../utils/imageUtils';
@@ -51,15 +53,19 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
   const navigate = useNavigate();
   const hqOffice = offices[0] || { name: 'Cyber 2 Tower Jakarta' };
 
-  // 1. Admin PIN Modal State
+  // 1. Admin Login Modal State (ID Admin + Password -> Firestore admin_users)
   const [isAdminPinModalOpen, setIsAdminPinModalOpen] = useState(false);
-  const [adminPinInput, setAdminPinInput] = useState('');
+  const [adminIdInput, setAdminIdInput] = useState('');
+  const [adminPasswordInput, setAdminPasswordInput] = useState('');
+  const [showAdminPassword, setShowAdminPassword] = useState(false);
   const [adminPinError, setAdminPinError] = useState('');
   const [isVerifyingAdmin, setIsVerifyingAdmin] = useState(false);
 
-  // 1b. Kiosk Scanner Admin Code Modal State
+  // 1b. Kiosk Scanner Admin Auth Modal State
   const [isKioskCodeModalOpen, setIsKioskCodeModalOpen] = useState(false);
-  const [kioskCodeInput, setKioskCodeInput] = useState('');
+  const [kioskAdminIdInput, setKioskAdminIdInput] = useState('');
+  const [kioskPasswordInput, setKioskPasswordInput] = useState('');
+  const [showKioskPassword, setShowKioskPassword] = useState(false);
   const [kioskCodeError, setKioskCodeError] = useState('');
   const [isVerifyingKiosk, setIsVerifyingKiosk] = useState(false);
 
@@ -129,30 +135,33 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
   // Demo Employees for quick-select
   const demoEmployees = users.filter((u) => u.role === 'employee').slice(0, 4);
 
-  // Handle Admin PIN verification
+  // Handle Admin Login via Firestore admin_users (ID Admin + Password)
   const handleVerifyAdminPin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAdminPinError('');
 
-    const trimmed = adminPinInput.trim();
-    if (!trimmed) {
-      setAdminPinError('Silakan masukkan PIN Administrator.');
+    const cleanId = adminIdInput.trim();
+    const cleanPass = adminPasswordInput.trim();
+    if (!cleanId || !cleanPass) {
+      setAdminPinError('ID Admin dan Password wajib diisi.');
       return;
     }
 
     setIsVerifyingAdmin(true);
     try {
-      const res = await loginAdmin(trimmed);
+      const res = await loginAdmin(cleanId, cleanPass);
       if (res.success) {
         setIsAdminPinModalOpen(false);
-        setAdminPinInput('');
+        setAdminIdInput('');
+        setAdminPasswordInput('');
+        setShowAdminPassword(false);
         if (onEnterDashboard) onEnterDashboard('admin');
         navigate('/admin');
       } else {
-        setAdminPinError(res.message || 'PIN salah! Silakan coba lagi.');
+        setAdminPinError(res.message || 'ID Admin atau Password salah.');
       }
     } catch {
-      setAdminPinError('PIN salah! Silakan coba lagi.');
+      setAdminPinError('ID Admin atau Password salah.');
     } finally {
       setIsVerifyingAdmin(false);
     }
@@ -182,9 +191,9 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
       } else {
         setEmployeeError(res.message || 'NIK atau PIN tidak sesuai.');
       }
-    } catch (err) {
+    } catch (err: any) {
       console.warn('handleVerifyEmployee error:', err);
-      setEmployeeError('Gagal memverifikasi akun karyawan.');
+      setEmployeeError(err?.message || String(err) || 'Gagal memverifikasi akun karyawan.');
     } finally {
       setIsVerifyingEmployee(false);
     }
@@ -268,7 +277,7 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
         setRegError(res.message || 'Registrasi gagal.');
       }
     } catch (err: any) {
-      setRegError(err?.message || 'Terjadi kendala saat registrasi.');
+      setRegError(err?.message || String(err) || 'Terjadi kendala saat registrasi.');
     } finally {
       setIsSubmittingReg(false);
     }
@@ -291,7 +300,9 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
   };
 
   const handleKioskEnter = () => {
-    setKioskCodeInput('');
+    setKioskAdminIdInput('');
+    setKioskPasswordInput('');
+    setShowKioskPassword(false);
     setKioskCodeError('');
     setIsKioskCodeModalOpen(true);
   };
@@ -300,30 +311,35 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
     e.preventDefault();
     setKioskCodeError('');
 
-    const trimmed = kioskCodeInput.trim();
-    if (!trimmed) {
-      setKioskCodeError('Silakan masukkan kode akses Admin terlebih dahulu.');
+    const cleanId = kioskAdminIdInput.trim();
+    const cleanPass = kioskPasswordInput.trim();
+    if (!cleanId || !cleanPass) {
+      setKioskCodeError('ID Admin dan Password wajib diisi.');
       return;
     }
 
     setIsVerifyingKiosk(true);
     try {
-      const res = await loginAdmin(trimmed);
+      const res = await loginAdmin(cleanId, cleanPass);
       if (res.success && res.role === 'admin') {
         setIsKioskCodeModalOpen(false);
-        setKioskCodeInput('');
+        setKioskAdminIdInput('');
+        setKioskPasswordInput('');
+        setShowKioskPassword(false);
         if (onEnterDashboard) onEnterDashboard('kiosk');
         navigate('/kiosk');
       } else {
         if (res.success && res.role === 'hrd') {
           logoutAdmin();
+          setKioskCodeError(
+            'Akses ditolak! Kiosk Scanner hanya dapat dibuka oleh akun Admin.'
+          );
+        } else {
+          setKioskCodeError(res.message || 'ID Admin atau Password salah.');
         }
-        setKioskCodeError(
-          'Kode akses ditolak! Kiosk Scanner hanya dapat dibuka oleh Admin dengan kode resmi Admin.'
-        );
       }
     } catch {
-      setKioskCodeError('Kode akses salah! Hanya Admin yang diperbolehkan mengakses Kiosk Scanner.');
+      setKioskCodeError('ID Admin atau Password salah.');
     } finally {
       setIsVerifyingKiosk(false);
     }
@@ -333,30 +349,31 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
     <div className="min-h-screen w-full bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col justify-between selection:bg-indigo-600 selection:text-white overflow-y-auto overflow-x-hidden">
       {/* Top Navbar */}
       <header className="w-full border-b border-slate-200/80 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur-md sticky top-0 z-30">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black shadow-md shadow-indigo-500/20">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black shadow-md shadow-indigo-500/20 shrink-0">
               <Building className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-black text-base tracking-tight text-slate-900 dark:text-white">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <span className="font-black text-sm sm:text-base tracking-tight text-slate-900 dark:text-white truncate">
                   SIPRES <span className="text-indigo-600 dark:text-indigo-400">Enterprise</span>
                 </span>
               </div>
-              <p className="text-[10px] text-slate-500 dark:text-slate-400">
+              <p className="text-[10px] text-slate-500 dark:text-slate-400 hidden sm:block truncate">
                 Sistem Informasi Presensi & HR Suite
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 text-xs">
+          <div className="flex items-center gap-1.5 sm:gap-3 text-xs shrink-0">
             <button
               onClick={handleKioskEnter}
-              className="text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 font-semibold px-3 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center gap-1.5 cursor-pointer"
+              className="text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 font-semibold px-2.5 sm:px-3 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center gap-1.5 cursor-pointer"
             >
-              <QrCode className="w-3.5 h-3.5" />
-              <span>Kiosk Scanner</span>
+              <QrCode className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden xs:inline sm:inline">Kiosk Scanner</span>
+              <span className="xs:hidden sm:hidden">Kiosk</span>
             </button>
             <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 font-semibold border border-emerald-200/60 dark:border-emerald-800/60">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
@@ -519,11 +536,11 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
       </footer>
 
       {/* ========================================================================= */}
-      {/* 1. MODAL VERIFIKASI PIN ADMIN (SIMULASI KEAMANAN) */}
+      {/* 1. MODAL LOGIN DASHBOARD ADMIN (ID ADMIN + PASSWORD -> FIRESTORE) */}
       {/* ========================================================================= */}
       {isAdminPinModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl p-6 sm:p-7 max-w-sm w-full space-y-5 animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-7 max-w-sm w-full max-h-[92vh] overflow-y-auto space-y-5 animate-in zoom-in-95 duration-150">
             
             {/* Header Modal */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
@@ -533,54 +550,85 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
                 </div>
                 <div>
                   <h3 className="text-sm font-black text-slate-900 dark:text-white">
-                    Otorisasi Akses Manajemen
+                    Login Dashboard Admin
                   </h3>
                   <p className="text-[10px] text-slate-400 font-medium">
-                    Satu Pintu PIN: Admin & HRD
+                    Verifikasi Akun Manajemen (Firestore)
                   </p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   setIsAdminPinModalOpen(false);
-                  setAdminPinInput('');
+                  setAdminIdInput('');
+                  setAdminPasswordInput('');
+                  setShowAdminPassword(false);
                   setAdminPinError('');
                 }}
-                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold p-1 rounded-lg"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold p-1 rounded-lg cursor-pointer"
               >
                 ✕
               </button>
             </div>
 
-            {/* Form PIN */}
+            {/* Form ID Admin & Password */}
             <form onSubmit={handleVerifyAdminPin} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Masukkan PIN Otoritas Manajemen:
+                  ID Admin:
+                </label>
+                <div className="relative">
+                  <Shield className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={adminIdInput}
+                    onChange={(e) => {
+                      setAdminIdInput(e.target.value);
+                      if (adminPinError) setAdminPinError('');
+                    }}
+                    placeholder="Masukkan ID Admin"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-sm font-bold focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                    autoFocus
+                    required
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Password:
                 </label>
                 <div className="relative">
                   <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
-                    type="password"
-                    maxLength={6}
-                    value={adminPinInput}
+                    type={showAdminPassword ? 'text' : 'password'}
+                    value={adminPasswordInput}
                     onChange={(e) => {
-                      setAdminPinInput(e.target.value);
+                      setAdminPasswordInput(e.target.value);
                       if (adminPinError) setAdminPinError('');
                     }}
-                    placeholder="PIN Admin / HRD"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-center tracking-widest text-lg font-bold focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
-                    autoFocus
+                    placeholder="Masukkan Password"
+                    className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-sm font-bold focus:outline-hidden focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                    required
                   />
+                  <button
+                    type="button"
+                    onClick={() => setShowAdminPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showAdminPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
                 </div>
                 <p className="text-[10px] text-slate-400 mt-1">
-                  Masukkan PIN Admin atau PIN HRD. Sistem otomatis mengenali hak akses Anda.
+                  Masuk menggunakan ID Admin dan Password yang terdaftar pada koleksi admin_users.
                 </p>
               </div>
 
               {/* Error message */}
               {adminPinError && (
-                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-1.5 font-semibold">
                   <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                   <span>{adminPinError}</span>
                 </div>
@@ -592,10 +640,12 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
                   type="button"
                   onClick={() => {
                     setIsAdminPinModalOpen(false);
-                    setAdminPinInput('');
+                    setAdminIdInput('');
+                    setAdminPasswordInput('');
+                    setShowAdminPassword(false);
                     setAdminPinError('');
                   }}
-                  className="px-3.5 py-2 rounded-xl text-slate-600 dark:text-slate-300 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 text-xs transition-colors"
+                  className="px-3.5 py-2 rounded-xl text-slate-600 dark:text-slate-300 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 text-xs transition-colors cursor-pointer"
                 >
                   Batal
                 </button>
@@ -616,8 +666,8 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
       {/* 2. MODAL VERIFIKASI NIK KARYAWAN (PORTAL MANDIRI) */}
       {/* ========================================================================= */}
       {isEmployeeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl p-6 sm:p-7 max-w-md w-full space-y-5 animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-7 max-w-md w-full max-h-[92vh] overflow-y-auto space-y-5 animate-in zoom-in-95 duration-150">
             
             {/* Header Modal */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
@@ -746,9 +796,9 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
 
               {/* Error message */}
               {employeeError && (
-                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{employeeError}</span>
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 flex items-start gap-1.5 text-xs">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span className="break-words min-w-0">{employeeError}</span>
                 </div>
               )}
 
@@ -1101,9 +1151,9 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
 
               {/* Error message */}
               {regError && (
-                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                  <span>{regError}</span>
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-rose-700 dark:text-rose-300 flex items-start gap-1.5 text-xs">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span className="break-words min-w-0">{regError}</span>
                 </div>
               )}
 
@@ -1162,11 +1212,11 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
       )}
 
       {/* ========================================================================= */}
-      {/* 4. MODAL KODE AKSES KIOSK SCANNER (KHUSUS ADMIN) */}
+      {/* 4. MODAL LOGIN KIOSK SCANNER (KHUSUS ADMIN - FIRESTORE) */}
       {/* ========================================================================= */}
       {isKioskCodeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl p-6 sm:p-7 max-w-sm w-full space-y-5 animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/65 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-7 max-w-sm w-full max-h-[92vh] overflow-y-auto space-y-5 animate-in zoom-in-95 duration-150">
             {/* Header Modal */}
             <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
               <div className="flex items-center gap-2.5">
@@ -1186,7 +1236,9 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
                 type="button"
                 onClick={() => {
                   setIsKioskCodeModalOpen(false);
-                  setKioskCodeInput('');
+                  setKioskAdminIdInput('');
+                  setKioskPasswordInput('');
+                  setShowKioskPassword(false);
                   setKioskCodeError('');
                 }}
                 className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-xs font-bold p-1 rounded-lg cursor-pointer"
@@ -1197,32 +1249,60 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
 
             <form onSubmit={handleVerifyKioskCode} className="space-y-4">
               <div className="p-3 rounded-2xl bg-amber-50/80 dark:bg-amber-950/40 border border-amber-200/80 dark:border-amber-800/60 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
-                Karyawan tidak diperbolehkan membuka Kiosk Scanner secara mandiri. Masukkan <strong>kode akses Admin</strong> untuk mengaktifkan terminal pemindai.
+                Karyawan tidak diperbolehkan membuka Kiosk Scanner secara mandiri. Masuk dengan <strong>ID Admin &amp; Password</strong> untuk mengaktifkan terminal pemindai.
               </div>
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                  Masukkan Kode Akses Admin:
+                  ID Admin:
                 </label>
                 <div className="relative">
-                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Shield className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
-                    type="password"
-                    maxLength={8}
-                    value={kioskCodeInput}
+                    type="text"
+                    value={kioskAdminIdInput}
                     onChange={(e) => {
-                      setKioskCodeInput(e.target.value);
+                      setKioskAdminIdInput(e.target.value);
                       if (kioskCodeError) setKioskCodeError('');
                     }}
-                    placeholder="Masukkan kode admin"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-center tracking-widest text-lg font-bold focus:outline-hidden focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                    placeholder="Masukkan ID Admin"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-sm font-bold focus:outline-hidden focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
                     autoFocus
+                    required
                   />
                 </div>
               </div>
 
+              <div>
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Password:
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showKioskPassword ? 'text' : 'password'}
+                    value={kioskPasswordInput}
+                    onChange={(e) => {
+                      setKioskPasswordInput(e.target.value);
+                      if (kioskCodeError) setKioskCodeError('');
+                    }}
+                    placeholder="Masukkan Password Admin"
+                    className="w-full pl-9 pr-10 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white font-mono text-sm font-bold focus:outline-hidden focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowKioskPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-1 cursor-pointer"
+                    aria-label="Toggle kiosk password visibility"
+                  >
+                    {showKioskPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
               {kioskCodeError && (
-                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
+                <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-1.5 font-semibold">
                   <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                   <span>{kioskCodeError}</span>
                 </div>
@@ -1233,7 +1313,9 @@ export const LandingView: React.FC<LandingViewProps> = ({ onEnterDashboard }) =>
                   type="button"
                   onClick={() => {
                     setIsKioskCodeModalOpen(false);
-                    setKioskCodeInput('');
+                    setKioskAdminIdInput('');
+                    setKioskPasswordInput('');
+                    setShowKioskPassword(false);
                     setKioskCodeError('');
                   }}
                   className="px-3.5 py-2 rounded-xl text-slate-600 dark:text-slate-300 font-bold hover:bg-slate-100 dark:hover:bg-slate-800 text-xs transition-colors cursor-pointer"

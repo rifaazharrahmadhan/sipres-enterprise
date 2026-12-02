@@ -18,6 +18,8 @@ import {
   FlipHorizontal,
   Maximize2,
   Minimize2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { Html5Qrcode } from 'html5-qrcode';
 import confetti from 'canvas-confetti';
@@ -44,8 +46,10 @@ export const KioskScanner: React.FC = () => {
   } = useAttendance();
   const navigate = useNavigate();
 
-  // Direct Admin Access Code Gate for /kiosk route
-  const [kioskPinInput, setKioskPinInput] = useState('');
+  // Direct Admin Access Gate for /kiosk route (ID Admin + Password -> Firestore admin_users)
+  const [kioskAdminIdInput, setKioskAdminIdInput] = useState('');
+  const [kioskPasswordInput, setKioskPasswordInput] = useState('');
+  const [showKioskPassword, setShowKioskPassword] = useState(false);
   const [kioskPinError, setKioskPinError] = useState('');
   const [isVerifyingKioskPin, setIsVerifyingKioskPin] = useState(false);
 
@@ -54,25 +58,30 @@ export const KioskScanner: React.FC = () => {
   const handleUnlockKiosk = async (e: React.FormEvent) => {
     e.preventDefault();
     setKioskPinError('');
-    const trimmed = kioskPinInput.trim();
-    if (!trimmed) {
-      setKioskPinError('Silakan masukkan kode akses Admin terlebih dahulu.');
+    const cleanId = kioskAdminIdInput.trim();
+    const cleanPass = kioskPasswordInput.trim();
+    if (!cleanId || !cleanPass) {
+      setKioskPinError('ID Admin dan Password wajib diisi.');
       return;
     }
 
     setIsVerifyingKioskPin(true);
     try {
-      const res = await loginAdmin(trimmed);
+      const res = await loginAdmin(cleanId, cleanPass);
       if (res.success && res.role === 'admin') {
-        setKioskPinInput('');
+        setKioskAdminIdInput('');
+        setKioskPasswordInput('');
+        setShowKioskPassword(false);
       } else {
         if (res.success && res.role === 'hrd') {
           logoutAdmin();
+          setKioskPinError('Akses ditolak! Kiosk Scanner hanya dapat dibuka oleh akun Admin.');
+        } else {
+          setKioskPinError(res.message || 'ID Admin atau Password salah.');
         }
-        setKioskPinError('Kode akses salah! Kiosk Scanner hanya dapat dibuka oleh Admin.');
       }
     } catch {
-      setKioskPinError('Kode akses salah! Kiosk Scanner hanya dapat dibuka oleh Admin.');
+      setKioskPinError('ID Admin atau Password salah.');
     } finally {
       setIsVerifyingKioskPin(false);
     }
@@ -620,34 +629,62 @@ export const KioskScanner: React.FC = () => {
               Kiosk Scanner Terkunci
             </h2>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Karyawan tidak diperbolehkan mengakses Kiosk Scanner secara mandiri. Masukkan kode akses khusus Admin untuk membuka terminal ini.
+              Karyawan tidak diperbolehkan mengakses Kiosk Scanner secara mandiri. Masuk dengan ID Admin dan Password Admin untuk membuka terminal ini.
             </p>
           </div>
 
           <form onSubmit={handleUnlockKiosk} className="space-y-4">
             <div>
               <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                Masukkan Kode Akses Admin:
+                ID Admin:
               </label>
               <div className="relative">
-                <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <Shield className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
-                  type="password"
-                  maxLength={8}
-                  value={kioskPinInput}
+                  type="text"
+                  value={kioskAdminIdInput}
                   onChange={(e) => {
-                    setKioskPinInput(e.target.value);
+                    setKioskAdminIdInput(e.target.value);
                     if (kioskPinError) setKioskPinError('');
                   }}
-                  placeholder="Kode Admin"
-                  className="w-full pl-10 pr-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 text-base font-mono tracking-widest text-center text-white placeholder:text-slate-600 focus:outline-hidden focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 font-bold"
+                  placeholder="Masukkan ID Admin"
+                  className="w-full pl-10 pr-4 py-3 rounded-2xl bg-slate-950 border border-slate-700 text-sm font-mono text-white placeholder:text-slate-600 focus:outline-hidden focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 font-bold"
                   autoFocus
+                  required
                 />
               </div>
             </div>
 
+            <div>
+              <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                Password:
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type={showKioskPassword ? 'text' : 'password'}
+                  value={kioskPasswordInput}
+                  onChange={(e) => {
+                    setKioskPasswordInput(e.target.value);
+                    if (kioskPinError) setKioskPinError('');
+                  }}
+                  placeholder="Masukkan Password Admin"
+                  className="w-full pl-10 pr-11 py-3 rounded-2xl bg-slate-950 border border-slate-700 text-sm font-mono text-white placeholder:text-slate-600 focus:outline-hidden focus:ring-2 focus:ring-amber-500/40 focus:border-amber-500 font-bold"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKioskPassword((v) => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+                  aria-label="Toggle kiosk password visibility"
+                >
+                  {showKioskPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
             {kioskPinError && (
-              <div className="p-3 rounded-2xl bg-rose-950/60 border border-rose-800 text-xs text-rose-300 flex items-center gap-2">
+              <div className="p-3 rounded-2xl bg-rose-950/60 border border-rose-800 text-xs text-rose-300 flex items-center gap-2 font-semibold">
                 <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
                 <span>{kioskPinError}</span>
               </div>
@@ -678,10 +715,10 @@ export const KioskScanner: React.FC = () => {
   }
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-200 pb-12">
+    <div className="space-y-5 sm:space-y-6 animate-in fade-in duration-200 pb-12">
       {/* Top Tablet Navigation Banner */}
-      <div className="p-6 rounded-3xl bg-slate-900 text-white shadow-xl border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
+      <div className="p-4 sm:p-6 rounded-3xl bg-slate-900 text-white shadow-xl border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-3 min-w-0">
           <button
             onClick={async () => {
               await stopCamera();
@@ -691,37 +728,38 @@ export const KioskScanner: React.FC = () => {
             title="Kembali ke Beranda"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Kembali ke Beranda</span>
+            <span className="hidden sm:inline">Kembali ke Beranda</span>
+            <span className="sm:hidden">Beranda</span>
           </button>
-          <div className="w-12 h-12 rounded-2xl bg-indigo-600/30 border border-indigo-400/20 text-indigo-300 flex items-center justify-center shrink-0">
-            <QrCode className="w-7 h-7 text-indigo-400" />
+          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-2xl bg-indigo-600/30 border border-indigo-400/20 text-indigo-300 flex items-center justify-center shrink-0">
+            <QrCode className="w-6 h-6 sm:w-7 sm:h-7 text-indigo-400" />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-black text-white">
-                Kiosk Terminal Scanner SIPRES Enterprise
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+              <span className="text-xs sm:text-sm font-black text-white">
+                Kiosk Terminal Scanner SIPRES
               </span>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
                 Lobby Terminal #01
               </span>
             </div>
-            <p className="text-xs text-slate-400 flex items-center gap-1.5 mt-0.5">
-              <Building className="w-3.5 h-3.5 text-slate-400" />
-              <span>{hqOffice.name} • Pintu Masuk Karyawan</span>
+            <p className="text-[11px] sm:text-xs text-slate-400 flex items-center gap-1.5 mt-0.5 truncate">
+              <Building className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <span className="truncate">{hqOffice.name} • Pintu Masuk Karyawan</span>
             </p>
           </div>
         </div>
 
         {/* Digital Clock Display */}
-        <div className="flex items-center gap-4 bg-white/10 backdrop-blur-md px-4 py-2.5 rounded-2xl border border-white/10 shrink-0">
-          <div className="text-right">
-            <div className="text-2xl font-black font-mono tracking-wider tabular-nums text-white">
+        <div className="flex items-center justify-between sm:justify-end gap-4 bg-white/10 backdrop-blur-md px-4 py-2.5 rounded-2xl border border-white/10 shrink-0">
+          <div className="sm:text-right">
+            <div className="text-xl sm:text-2xl font-black font-mono tracking-wider tabular-nums text-white">
               {currentTime || '08:00:00'}{' '}
               <span className="text-xs font-sans font-bold text-indigo-300">WIB</span>
             </div>
             <p className="text-[11px] text-slate-300">{currentDate}</p>
           </div>
-          <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+          <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
         </div>
       </div>
 

@@ -3,12 +3,11 @@ import { Outlet, useNavigate, Link } from 'react-router-dom';
 import {
   Shield,
   KeyRound,
-  Lock,
   ArrowRight,
   ArrowLeft,
   AlertCircle,
-  Building2,
-  CheckCircle2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { useAttendance } from '../context/AttendanceContext';
 import { Header } from '../components/Header';
@@ -23,19 +22,15 @@ import { LeaveRequest } from '../types/attendance';
 
 export const AdminLayout: React.FC = () => {
   const {
-    currentUser,
-    switchRole,
-    switchUserById,
-    users,
     isAdminAuthenticated,
-    isHRD,
     loginAdmin,
-    showToast,
   } = useAttendance();
   const navigate = useNavigate();
 
-  const [pinInput, setPinInput] = useState('');
-  const [pinError, setPinError] = useState('');
+  const [adminIdInput, setAdminIdInput] = useState('');
+  const [passwordInput, setPasswordInput] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [loginError, setLoginError] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
 
   const [isClockInModalOpen, setIsClockInModalOpen] = useState(false);
@@ -45,43 +40,46 @@ export const AdminLayout: React.FC = () => {
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [selectedPDFReq, setSelectedPDFReq] = useState<LeaveRequest | null>(null);
 
-  const handleVerifyPin = async (e: React.FormEvent) => {
+  const handleVerifyAdmin = async (e: React.FormEvent) => {
     e.preventDefault();
-    setPinError('');
+    setLoginError('');
 
-    const trimmed = pinInput.trim();
-    if (!trimmed) {
-      setPinError('Silakan masukkan PIN Administrator Anda.');
+    const cleanId = adminIdInput.trim();
+    const cleanPass = passwordInput.trim();
+    if (!cleanId || !cleanPass) {
+      setLoginError('ID Admin dan Password wajib diisi.');
       return;
     }
 
     setIsVerifying(true);
     try {
-      const res = await loginAdmin(trimmed);
+      const res = await loginAdmin(cleanId, cleanPass);
       if (res.success) {
-        setPinInput('');
+        setAdminIdInput('');
+        setPasswordInput('');
+        setShowPassword(false);
       } else {
-        setPinError(res.message || 'PIN salah! Silakan coba lagi.');
+        setLoginError(res.message || 'ID Admin atau Password salah.');
       }
     } catch {
-      setPinError('PIN salah! Silakan coba lagi.');
+      setLoginError('ID Admin atau Password salah.');
     } finally {
       setIsVerifying(false);
     }
   };
 
-  // If Admin is not authenticated yet, present strict PIN verification screen
+  // If Admin is not authenticated yet, present ID Admin + Password login screen (Firestore admin_users)
   if (!isAdminAuthenticated) {
     return (
-      <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col justify-between font-sans antialiased selection:bg-indigo-600 selection:text-white p-4 sm:p-6">
+      <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col justify-between font-sans antialiased selection:bg-indigo-600 selection:text-white p-3 sm:p-6">
         {/* Top Navbar */}
-        <div className="max-w-md w-full mx-auto flex items-center justify-between">
+        <div className="max-w-md w-full mx-auto flex items-center justify-between gap-2">
           <Link
             to="/"
             className="inline-flex items-center gap-2 text-xs font-bold text-slate-400 hover:text-white py-2 px-3 rounded-xl hover:bg-slate-800 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Kembali ke Beranda Utama</span>
+            <span>Beranda Utama</span>
           </Link>
           <span className="text-[10px] font-mono uppercase font-bold text-indigo-400 bg-indigo-950/80 px-2.5 py-1 rounded-md border border-indigo-800">
             Akses Terbatas
@@ -89,47 +87,76 @@ export const AdminLayout: React.FC = () => {
         </div>
 
         {/* Lock Card */}
-        <div className="max-w-md w-full mx-auto my-auto py-8">
-          <div className="bg-slate-950 rounded-3xl border border-slate-800 shadow-2xl p-7 sm:p-8 space-y-6">
-            <div className="text-center space-y-3">
-              <div className="w-14 h-14 rounded-2xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center mx-auto shadow-lg shadow-indigo-600/20">
+        <div className="max-w-md w-full mx-auto my-auto py-6 sm:py-8">
+          <div className="bg-slate-950 rounded-3xl border border-slate-800 shadow-2xl p-5 sm:p-8 space-y-5">
+            <div className="text-center space-y-2.5">
+              <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-indigo-600/20 text-indigo-400 border border-indigo-500/30 flex items-center justify-center mx-auto shadow-lg shadow-indigo-600/20">
                 <Shield className="w-7 h-7" />
               </div>
               <div>
-                <h1 className="text-xl font-black text-white tracking-tight">
-                  Konsol HR & Admin Terproteksi
+                <h1 className="text-lg sm:text-xl font-black text-white tracking-tight">
+                  Login Dashboard Admin
                 </h1>
                 <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                  Masukkan PIN Otorisasi Administrator untuk mengakses Dashboard, Kelola Pegawai, dan menu manajemen.
+                  Masukkan ID Admin dan Password yang terdaftar pada koleksi Firestore admin_users untuk mengakses Konsol Admin &amp; HRD.
                 </p>
               </div>
             </div>
 
-            <form onSubmit={handleVerifyPin} className="space-y-4">
+            <form onSubmit={handleVerifyAdmin} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                  PIN Keamanan Admin:
+                  ID Admin:
                 </label>
                 <div className="relative">
-                  <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Shield className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
-                    type="password"
-                    value={pinInput}
+                    type="text"
+                    value={adminIdInput}
                     onChange={(e) => {
-                      setPinInput(e.target.value);
-                      if (pinError) setPinError('');
+                      setAdminIdInput(e.target.value);
+                      if (loginError) setLoginError('');
                     }}
-                    placeholder="Masukkan PIN Admin"
-                    className="w-full pl-10 pr-4 py-3 rounded-2xl bg-slate-900 border border-slate-700 text-base font-mono tracking-widest text-center text-white placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-all font-bold"
+                    placeholder="Masukkan ID Admin"
+                    className="w-full pl-10 pr-4 py-3 rounded-2xl bg-slate-900 border border-slate-700 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-all font-bold"
                     autoFocus
+                    required
                   />
                 </div>
               </div>
 
-              {pinError && (
-                <div className="p-3 rounded-2xl bg-rose-950/60 border border-rose-800/80 text-xs text-rose-300 flex items-center gap-2">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                  Password:
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={passwordInput}
+                    onChange={(e) => {
+                      setPasswordInput(e.target.value);
+                      if (loginError) setLoginError('');
+                    }}
+                    placeholder="Masukkan Password"
+                    className="w-full pl-10 pr-11 py-3 rounded-2xl bg-slate-900 border border-slate-700 text-sm font-mono text-white placeholder:text-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-all font-bold"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1 cursor-pointer"
+                    aria-label="Toggle password visibility"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {loginError && (
+                <div className="p-3 rounded-2xl bg-rose-950/60 border border-rose-800/80 text-xs text-rose-300 flex items-center gap-2 font-semibold">
                   <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
-                  <span>{pinError}</span>
+                  <span>{loginError}</span>
                 </div>
               )}
 
@@ -138,7 +165,7 @@ export const AdminLayout: React.FC = () => {
                 disabled={isVerifying}
                 className="w-full py-3.5 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-indigo-600/25 transition-all cursor-pointer disabled:opacity-50"
               >
-                <span>{isVerifying ? 'Memverifikasi...' : 'Buka Konsol Admin'}</span>
+                <span>{isVerifying ? 'Memverifikasi...' : 'Masuk Dashboard Admin'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>
@@ -182,7 +209,7 @@ export const AdminLayout: React.FC = () => {
           id="admin-main-scroll"
           className="flex-1 overflow-y-auto overflow-x-hidden min-h-0 min-w-0 overscroll-contain print:overflow-visible print:h-auto"
         >
-          <div className="px-4 sm:px-8 py-6 max-w-7xl w-full mx-auto print:p-0 print:max-w-none">
+          <div className="px-3 sm:px-8 py-4 sm:py-6 max-w-7xl w-full mx-auto print:p-0 print:max-w-none">
             <Outlet context={{ onOpenPDF: (req: LeaveRequest) => setSelectedPDFReq(req) }} />
           </div>
         </main>
